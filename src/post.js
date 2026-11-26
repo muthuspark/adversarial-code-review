@@ -8,7 +8,25 @@ import { gh, ghEnv } from "./gh.js";
 import { findingComment, verdictOf } from "./report.js";
 import { loadSession } from "./review.js";
 
-/** Post one finding. Inline at file:line on the reviewed commit; general PR comment as fallback. */
+/** GitHub answers 422 when the file or line is not part of the diff at that commit. Anything else is a real failure. */
+export function isPositionRejection(stderr) {
+  return /HTTP 422|Validation Failed|pull_request_review_thread\.(line|path|diff_hunk)/i.test(String(stderr || ""));
+}
+
+/** The PR a finding belongs to. Matches on repo name, with the owner too when the finding carries one. */
+export function prForFinding(prs, f) {
+  const parts = String(f.repo || "").split("/");
+  const name = parts.pop();
+  const owner = parts.pop();
+  return prs.find((p) => p.repo === name && p.number === f.pr_number && (!owner || p.owner.toLowerCase() === owner.toLowerCase()))
+    || prs.find((p) => p.repo === name && p.number === f.pr_number)
+    || null;
+}
+
+/**
+ * Post one finding. Inline at file:line on the reviewed commit. Falls back to a general PR comment only when
+ * GitHub rejects the position (422); any other failure throws so a comment is never posted twice or blindly.
+ */
 export function postCommentApi(p, f, body) {
   const repo = `${p.owner}/${p.repo}`;
   const payload = { body, commit_id: p.head_sha, path: f.file, line: f.line, side: "RIGHT" };
@@ -18,6 +36,9 @@ export function postCommentApi(p, f, body) {
     let url = "";
     try { url = JSON.parse(r.stdout).html_url || ""; } catch { /* ignore */ }
     return { mode: "inline", url };
+  }
+  if (!isPositionRejection(r.stderr)) {
+    throw new Error(`GitHub refused the inline comment on ${repo}#${p.number}: ${String(r.stderr || r.stdout).trim().slice(-400)}`);
   }
   const body2 = `\`${f.file}:${f.line}\`\n\n${body}`;
   const out = gh(["pr", "comment", String(p.number), "--repo", repo, "--body", body2], p.owner, p.repo).trim();
@@ -29,7 +50,7 @@ export function postFinding(sessionName, findingId, body) {
   const r = loadSession(sessionName).findings;
   const f = r.findings.find((x) => x.id === findingId);
   if (!f) throw new Error(`no finding ${findingId}`);
-  const p = r.prs.find((x) => x.repo === f.repo.split("/").pop() && x.number === f.pr_number);
+  const p = prForFinding(r.prs, f);
   if (!p) throw new Error(`no PR for finding ${findingId}`);
   return postCommentApi(p, f, body);
 }
@@ -53,9 +74,10 @@ export async function postInteractive(sessionDir) {
   let posted = 0;
   try {
     for (const f of live) {
-      const p = r.prs.find((x) => x.repo === f.repo.split("/").pop() && x.number === f.pr_number);
+      const p = prForFinding(r.prs, f);
       let body = findingComment(f);
       console.log("-".repeat(100));
+      if (!p) { console.log(`${f.id}: no PR in this session matches ${f.repo}#${f.pr_number}, skipping`); continue; }
       console.log(`${f.id} ${f.severity.toUpperCase()} ${p.owner}/${p.repo}#${p.number} ${f.file}:${f.line}`);
       console.log(body.replace(/^/gm, "    "));
       let ans;
@@ -66,7 +88,8 @@ export async function postInteractive(sessionDir) {
       }
       if (ans === "q") break;
       if (ans !== "y") continue;
-      const res = postCommentApi(p, f, body);
+      let res;
+      try { res = postCommentApi(p, f, body); } catch (e) { console.log(`  not posted: ${e.message}`); continue; }
       console.log(res.mode === "inline" ? `  posted inline at ${f.file}:${f.line}  ${res.url}` : `  inline rejected by GitHub; posted as general PR comment  ${res.url}`);
       posted += 1;
     }

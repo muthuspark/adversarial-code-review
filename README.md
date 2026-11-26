@@ -65,7 +65,11 @@ The page has three panes: **PR input** on the left, **Report** in the middle,
    shows what the reviewer was given.
 4. **Report** fills in when the run ends: summary, cross-PR contract check,
    spec compliance table, findings ranked by severity, refuted findings in a
-   footer. **Copy report.md** copies it as plain text.
+   footer, then **Notes**: observations below the reporting bar (a suspected
+   defect under 50%, a doc gap, a PR-body claim the reviewer could not check,
+   a pre-existing defect, a change that reaches paths the PR body does not
+   mention). Notes are never posted. The total model cost closes the report.
+   **Copy report.md** copies it as plain text.
 5. **Post.** Tick findings, click **Post selected**. Each one opens in a
    dialog with the editable comment and its own Post / Skip / Stop. Posted
    findings show a link to the GitHub comment.
@@ -93,7 +97,11 @@ the label of the set, which also names the session directory.
 Every PR you paste is reviewed together as one dependent set, because
 dependent PRs cannot be judged apart. The reviewer:
 
-- reads every diff and the full checkout of every PR's repo at the PR head;
+- reads every diff and the full checkout of every PR's repo at the PR head,
+  with file and line counts and the list of existing tests the diff touches
+  computed by the tool, so the report never miscounts;
+- treats the PR body as the author's claims: a "tested in production" line
+  counts only when a test or commit in the checkout backs it;
 - checks the contracts between the PRs and what breaks if they deploy in any
   order;
 - searches every other repo under the codebase root for consumers of what the
@@ -138,6 +146,8 @@ posted until you click Post in the per-finding dialog.
 | Review button stays disabled | No PR links recognised, or the codebase root does not exist. The field shows the repo count when the path is right. |
 | `claude hunt failed` with usage-limit text | Your Claude quota ran out mid-run. Wait for the reset and rerun. |
 | Verify pass shows `UNCERTAIN · verify pass failed` | That one verify run failed (often quota). The finding is kept unverified. |
+| Trace shows `turn cap N reached without a result, asking it to wrap up` | The reviewer spent every turn reading. It is resumed once and told to answer from what it has. Raise `--max-turns` for very large groups. |
+| `POST` to the server answers 403 `missing x-advreview header` | Only the served page may start reviews or post. Scripts must send `x-advreview: 1`. |
 | Trace shows paths under `reviews/.../ws/` | Normal: the reviewer reads the PR worktree, not your checkout. |
 
 ## Further reading

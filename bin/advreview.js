@@ -27,11 +27,19 @@ Options for review:
   --keep-workspace     keep repo worktrees under the session dir
 `;
 
+/** A flag that must be a whole number of at least one. NaN would silently disable the verify pool. */
+function intFlag(name, value, fallback) {
+  if (value === undefined) return fallback;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) throw new Error(`--${name} must be a positive integer, got "${value}"`);
+  return n;
+}
+
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   if (!cmd || cmd === "-h" || cmd === "--help") { process.stdout.write(USAGE); return; }
 
-  if (cmd === "serve") { serve(rest[0] ? Number(rest[0]) : 8765); return; }
+  if (cmd === "serve") { serve(intFlag("port", rest[0], 8765)); return; }
 
   if (cmd === "post") {
     if (!rest[0]) throw new Error("post needs a session directory");
@@ -55,9 +63,9 @@ async function main() {
     const [{ label, prs }] = groups;
     await reviewGroup(label, prs, {
       codebase: values.codebase, model: values.model, noVerify: !!values["no-verify"],
-      parallel: values.parallel ? Number(values.parallel) : DEFAULTS.parallel,
-      maxTurns: values["max-turns"] ? Number(values["max-turns"]) : DEFAULTS.maxTurns,
-      verifyTurns: values["verify-turns"] ? Number(values["verify-turns"]) : DEFAULTS.verifyTurns,
+      parallel: intFlag("parallel", values.parallel, DEFAULTS.parallel),
+      maxTurns: intFlag("max-turns", values["max-turns"], DEFAULTS.maxTurns),
+      verifyTurns: intFlag("verify-turns", values["verify-turns"], DEFAULTS.verifyTurns),
       keepWorkspace: !!values["keep-workspace"],
     });
     return;

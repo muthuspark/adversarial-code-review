@@ -2,9 +2,12 @@
 
 export const SEVERITY = ["critical", "high", "medium"];
 
+/** Kinds of observations that are worth reading but are not defects to post. */
+export const NOTE_KINDS = ["risk", "doc-gap", "unverified-claim", "pre-existing", "scope"];
+
 export const HUNT_SCHEMA = {
   type: "object",
-  required: ["summary", "spec", "cross_pr_notes", "findings"],
+  required: ["summary", "spec", "cross_pr_notes", "findings", "notes"],
   properties: {
     summary: { type: "string" },
     spec: {
@@ -53,6 +56,18 @@ export const HUNT_SCHEMA = {
           spec_gap: { type: "boolean" },
           affected_repos: { type: "array", items: { type: "string" } },
           suggested_fix: { type: "string" },
+        },
+      },
+    },
+    notes: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["kind", "location", "text"],
+        properties: {
+          kind: { type: "string", enum: NOTE_KINDS },
+          location: { type: "string" },
+          text: { type: "string" },
         },
       },
     },

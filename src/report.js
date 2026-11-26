@@ -51,8 +51,14 @@ export function renderReport(r, color) {
 
   const live = r.findings.filter((f) => verdictOf(f) !== "REFUTED");
   const dead = r.findings.filter((f) => verdictOf(f) === "REFUTED");
-  out.push(c("1", `## Findings (${live.length} reported, ${dead.length} refuted on verify)`), "");
-  if (!live.length) out.push("PASS: no finding survived verification.");
+  const confirmed = live.filter((f) => f.verification?.verdict === "CONFIRMED").length;
+  const uncertain = live.filter((f) => f.verification?.verdict === "UNCERTAIN").length;
+  const unverified = live.filter((f) => !f.verification).length;
+  const verdict = live.length ? `REVIEW NEEDED · ${live.length} finding${live.length === 1 ? "" : "s"}` : "PASS · no findings survived verification";
+  out.push(c(live.length ? "1;33" : "1;32", `## ${verdict}`));
+  out.push(`${confirmed} confirmed · ${uncertain} uncertain · ${unverified} unverified · ${dead.length} refuted`, "");
+  out.push(c("1", "## Findings"), "");
+  if (!live.length) out.push("No finding survived verification.");
   for (const f of live) {
     const v = f.verification;
     const tag = v ? `[${v.verdict} ${v.confidence}%]` : `[unverified ${f.confidence}%]`;
@@ -60,15 +66,15 @@ export function renderReport(r, color) {
     if (f.cross_pr) flags.push("CROSS-PR");
     if (f.spec_gap) flags.push("SPEC-GAP");
     for (const repo of f.affected_repos ?? []) flags.push(`AFFECTS ${repo}`);
-    let head = `${f.id}  ${c(sevColor[f.severity], f.severity.toUpperCase())}  ${tag}  ${f.title}`;
+    let head = `${c(sevColor[f.severity], f.severity.toUpperCase())} · ${f.category} · ${f.title}  ${tag}`;
     if (flags.length) head += "  " + c("35", flags.join(" "));
     out.push(head);
-    out.push(`    ${f.repo}#${f.pr_number}  ${f.file}:${f.line}  [${f.category}]`);
-    out.push(wrap(f.problem, 4));
-    out.push(wrap("Fails when: " + f.failure_scenario, 4));
-    out.push(wrap("Evidence: " + f.evidence, 4));
-    if (v && v.verdict !== "CONFIRMED") out.push(wrap("Verifier: " + v.reasoning, 4));
-    if (f.suggested_fix?.trim()) out.push(wrap("Fix: " + f.suggested_fix, 4));
+    out.push(`  ${f.id} · ${f.repo}#${f.pr_number} · ${f.file}:${f.line}`);
+    out.push(wrap(`Why it matters: ${f.problem}`, 2));
+    out.push(wrap(`Fails when: ${f.failure_scenario}`, 2));
+    if (f.suggested_fix?.trim()) out.push(wrap(`Fix: ${f.suggested_fix}`, 2));
+    out.push(wrap(`Evidence: ${f.evidence}`, 2));
+    if (v && v.verdict !== "CONFIRMED") out.push(wrap(`Verifier: ${v.reasoning}`, 2));
     out.push("");
   }
   if (dead.length) {
@@ -76,6 +82,17 @@ export function renderReport(r, color) {
     for (const f of dead) out.push(c("90", `- ${f.id} ${f.title}: ${f.verification.reasoning}`));
     out.push("");
   }
+
+  const notes = r.notes ?? [];
+  if (notes.length) {
+    out.push(c("1", `## Notes (${notes.length}, below the reporting bar, not posted)`), "");
+    for (const n of notes) {
+      out.push(`- ${c("36", n.kind.toUpperCase())}  ${n.location}`);
+      out.push(wrap(n.text, 4));
+    }
+    out.push("");
+  }
+  if (r.cost_usd != null) out.push(c("90", `Model cost $${Number(r.cost_usd).toFixed(2)} over ${r.turns ?? 0} turns.`), "");
   return out.join("\n");
 }
 

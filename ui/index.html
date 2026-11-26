@@ -135,6 +135,11 @@
   .cost { font-family: var(--mono); font-size: 12px; line-height: 16px; letter-spacing: .02em; color: var(--muted); margin-left: auto; }
 
   .summary { font-size: 14px; line-height: 22px; white-space: pre-wrap; max-width: 72ch; }
+  .report-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+  .report-status strong { font: 500 15px/22px var(--sans); letter-spacing: -0.2px; margin-right: 4px; }
+  .report-status.pass strong { color: var(--blue); }
+  .report-status.review strong { color: var(--amber-text); }
+  .report-count { font: 11px/16px var(--mono); letter-spacing: .02em; color: var(--muted); padding: 3px 8px; background: var(--gray-wash); border-radius: var(--r-full); }
   .section { margin-top: var(--s-md); }
   .section:first-of-type { margin-top: 28px; }
   .section h3 { font: 500 17px/24px var(--sans); letter-spacing: -0.3px; margin: 0 0 10px; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
@@ -155,6 +160,10 @@
   .sev.high { background: var(--error-wash); color: var(--error-text); }
   .sev.medium { background: var(--amber-wash); color: var(--amber-text); }
   .sev.refuted { background: var(--gray-wash); color: var(--muted); }
+  .pill.note { background: var(--gray-wash); color: var(--muted); }
+  ul.notes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+  ul.notes li { font-size: 14px; line-height: 22px; max-width: 72ch; }
+  ul.notes li div { white-space: pre-wrap; }
   summary .verdict { background: var(--blue-90); color: var(--ink); }
   summary .verdict.UNCERTAIN { background: var(--amber-wash); color: var(--amber-text); }
   summary .verdict.unverified { background: var(--gray-wash); color: var(--muted); }
@@ -168,6 +177,13 @@
   .finding .det { padding: 0 16px 16px; font-size: 14px; line-height: 22px; border-top: 1px solid var(--line); max-width: 76ch; }
   .finding .det p { margin: 12px 0 0; white-space: pre-wrap; }
   .finding .det b { font-family: var(--mono); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); font-weight: 400; margin-right: 6px; }
+  .finding .det .impact { font-size: 14px; }
+  .finding .det .fix { padding: 10px 12px; border-left: 2px solid var(--blue); background: var(--blue-90); border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+  .finding .det .more { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .finding .det .more summary { padding: 0; font: 11px/18px var(--mono); letter-spacing: .03em; text-transform: uppercase; color: var(--muted); list-style: none; }
+  .finding .det .more summary::-webkit-details-marker { display: none; }
+  .finding .det .more summary::before { content: "+"; display: inline-block; width: 16px; }
+  .finding .det .more[open] summary::before { content: "−"; }
   .finding.refuted summary b { color: var(--muted); font-weight: 400; font-size: 14px; }
   .posted { font-family: var(--mono); font-size: 12px; letter-spacing: .02em; color: var(--blue); }
   .actions { display: flex; gap: 8px; align-items: center; margin-left: auto; }
@@ -344,7 +360,7 @@ $("#codebase").addEventListener("input", () => { clearTimeout(cbTimer); cbTimer 
 $("#go").addEventListener("click", async () => {
   $("#error").textContent = "";
   $("#go").disabled = true;
-  const r = await fetch("/api/review", { method: "POST", headers: {"Content-Type": "application/json"},
+  const r = await fetch("/api/review", { method: "POST", headers: {"Content-Type": "application/json", "x-advreview": "1"},
     body: JSON.stringify({ text: $("#text").value, codebase: $("#codebase").value.trim() }) });
   const data = await r.json();
   if (!r.ok) { $("#error").textContent = data.error; $("#go").disabled = false; return; }
@@ -448,20 +464,32 @@ function renderReport() {
   const live = r.findings.filter(f => verdict(f) !== "REFUTED");
   const dead = r.findings.filter(f => verdict(f) === "REFUTED");
   const spec = r.spec;
+  const notes = r.notes || [];
+  const confirmed = live.filter(f => f.verification?.verdict === "CONFIRMED").length;
+  const uncertain = live.filter(f => f.verification?.verdict === "UNCERTAIN").length;
+  const unverified = live.filter(f => !f.verification).length;
   const counts = {};
   spec.requirements.forEach(q => counts[q.status] = (counts[q.status] || 0) + 1);
   box.innerHTML = `
     <div class="hint">codebase root: ${esc(r.codebase || "")}</div>
     <div class="prs">${r.prs.map(p => `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.repo)}#${p.number}</a> ${esc(p.title)}`).join(" · ")}</div>
+    <div class="report-status ${live.length ? "review" : "pass"}">
+      <strong>${live.length ? `${live.length} finding${live.length === 1 ? "" : "s"} need review` : "Pass · no findings survived verification"}</strong>
+      <span class="report-count">${confirmed} confirmed</span><span class="report-count">${uncertain} uncertain</span>
+      <span class="report-count">${unverified} unverified</span><span class="report-count">${dead.length} refuted</span>
+    </div>
     <div class="section"><h3>Summary</h3><div class="summary">${esc(r.summary)}</div></div>
     ${r.cross_pr_notes && r.cross_pr_notes.trim() ? `<div class="section"><h3>Cross-PR contract check</h3><div class="summary">${esc(r.cross_pr_notes)}</div></div>` : ""}
     <div class="section"><h3>Spec compliance <span class="hint">${spec.found ? esc(spec.source) + " · " + Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") : "no spec found in PR bodies or diffs"}</span></h3>
       ${spec.found ? `<table class="spec">${spec.requirements.map(q => `<tr><td><span class="pill ${q.status}">${q.status.toUpperCase()}</span></td><td>${esc(q.id)}</td><td>${esc(q.text)}${q.status !== "met" && q.evidence ? `<br><span class="hint">${esc(q.evidence)}</span>` : ""}</td></tr>`).join("")}</table>` : ""}
     </div>
-    <div class="section"><h3>Findings <span class="hint">${live.length} reported, ${dead.length} refuted</span></h3>
+    <div class="section"><h3>Findings <span class="hint">${live.length} reported · ${dead.length} refuted</span></h3>
       ${live.length ? live.map((f, i) => findingCard(f, i === 0, i)).join("") : '<div class="hint">PASS: no finding survived verification.</div>'}
       ${dead.map((f, i) => `<details class="finding refuted" style="--i:${live.length + i}"><summary><span class="sev refuted">REFUTED</span><b>${esc(f.id)} ${esc(f.title)}</b></summary><div class="det"><p>${esc(f.verification.reasoning)}</p></div></details>`).join("")}
     </div>
+    ${notes.length ? `<div class="section"><h3>Notes <span class="hint">${notes.length} below the reporting bar, not posted</span></h3>
+      <ul class="notes">${notes.map(n => `<li><span class="pill note">${esc(n.kind.toUpperCase())}</span> <span class="loc">${esc(n.location)}</span><div>${esc(n.text)}</div></li>`).join("")}</ul></div>` : ""}
+    ${r.cost_usd != null ? `<div class="hint">model cost $${Number(r.cost_usd).toFixed(2)} over ${r.turns || 0} turns</div>` : ""}
     <div class="section hint">Posting: tick findings, click <b>Post selected</b>. Each one is shown again with an editable comment and its own confirm before it goes to GitHub as an inline review comment on the reviewed commit.</div>`;
   box.querySelectorAll("input.sel").forEach(cb => cb.onchange = updateSel);
 }
@@ -477,11 +505,13 @@ function findingCard(f, open, i) {
       ${f.posted_url ? `<a class="posted" href="${esc(f.posted_url)}" target="_blank" rel="noopener">posted</a>` : ""}
       <span class="loc">${esc(f.repo)}#${f.pr_number} · ${esc(f.file)}:${f.line} · ${esc(f.category)}</span></summary>
     <div class="det">
-      <p>${esc(f.problem)}</p>
+      <p class="impact"><b>Why it matters</b> ${esc(f.problem)}</p>
       <p><b>Fails when</b> ${esc(f.failure_scenario)}</p>
-      <p><b>Evidence</b> ${esc(f.evidence)}</p>
-      ${f.suggested_fix && f.suggested_fix.trim() ? `<p><b>Fix</b> ${esc(f.suggested_fix)}</p>` : ""}
-      ${v && v.reasoning ? `<p><b>Verifier</b> ${esc(v.reasoning)}</p>` : ""}
+      ${f.suggested_fix && f.suggested_fix.trim() ? `<p class="fix"><b>Fix</b> ${esc(f.suggested_fix)}</p>` : ""}
+      <details class="more"><summary>Evidence and verification</summary>
+        <p><b>Evidence</b> ${esc(f.evidence)}</p>
+        ${v && v.reasoning ? `<p><b>Verifier</b> ${esc(v.reasoning)}</p>` : ""}
+      </details>
     </div></details>`;
 }
 function updateSel() {
@@ -521,7 +551,7 @@ $("#postsel").addEventListener("click", async () => {
     dlg.close();
     if (choice === "stop") break;
     if (choice === "skip") continue;
-    const r = await fetch("/api/post", { method: "POST", headers: {"Content-Type": "application/json"},
+    const r = await fetch("/api/post", { method: "POST", headers: {"Content-Type": "application/json", "x-advreview": "1"},
       body: JSON.stringify({ session: run.groups[active].session, id: f.id, body: $("#dlgBody").value, confirmed: true }) });
     const res = await r.json();
     if (!r.ok) { alert(`Post failed for ${f.id}: ${res.error}`); continue; }

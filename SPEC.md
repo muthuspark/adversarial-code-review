@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Document | SRS for advreview, adversarial pull-request review tool |
-| Version | 1.1 |
-| Status | Baseline, matches the code as of 2026-10-16 (Node.js port) |
+| Version | 1.2 |
+| Status | Baseline, matches the code as of 2026-10-23 |
 | Format | IEEE 29148 style: introduction, overall description, specific requirements, verification |
 | Owner | Muthukrishnan Thukkaram |
 | Related | `ARCHITECTURE.md` (design), `README.md` (usage), `package.json`, `prompts/hunt.md`, `prompts/verify.md` |
@@ -156,7 +156,7 @@ Acceptance:
 
 ### 3.3 Review context
 
-**FR-12** The system shall write a context document for the session containing: the label, every PR's URL, author, title, body, base and head refs and commits, changed-file list, worktree path, and diff file path; the codebase root; and the list of every repository under the root, marking those that have a PR in the group.
+**FR-12** The system shall write a context document for the session containing: the label, every PR's URL, author, title, body (labeled as the author's claims), base and head refs and commits, changed-file list, worktree path, and diff file path; per PR, diff statistics computed by the tool (file count, lines added and removed, new, deleted and renamed files, test files in the diff, and every existing test file the diff modifies or deletes, by name); the codebase root; and the list of every repository under the root, marking those that have a PR in the group.
 
 **FR-13** The system shall save each PR's unified diff as a file in the session directory.
 
@@ -166,13 +166,15 @@ Acceptance:
 
 **FR-15** The system shall run exactly one hunt pass per group, covering all PRs in one model context.
 
-**FR-16** The hunt pass shall instruct the model to: read every diff in full; find every caller and consumer of each changed symbol in the full checkouts; check contracts between PRs in the group and the effect of deploying them in any order or alone; grep the whole codebase root for consumers of each changed public contract and report consumers in dependent projects; extract spec requirements and mark each met, partial, missing, or contradicted; attempt to refute each candidate before reporting it.
+**FR-16** The hunt pass shall instruct the model to: read every diff in full; find every caller and consumer of each changed symbol in the full checkouts; check contracts between PRs in the group and the effect of deploying them in any order or alone; grep the whole codebase root for consumers of each changed public contract and report consumers in dependent projects; list every path that reaches a changed shared function and compare it with the scope the PR body states; extract spec requirements and mark each met, partial, missing, or contradicted, treating a requirement whose change also lands outside its stated scope as partial and demanding evidence for negated requirements; treat PR-body statements about testing or verification as claims that only code, tests, or history in the checkout can back; quote the tool-computed diff statistics rather than recount; attempt to refute each candidate before reporting it.
 
 **FR-17** The hunt pass shall report only findings that have a concrete failure scenario, a file and line in a PR worktree, and a confidence of 50 or more. Style, naming, formatting, and speculative future needs shall not be reported.
 
 **FR-18** The hunt pass shall hunt, at minimum, these regression classes: unintended behavior change on an existing path; null, empty, missing-key and boundary inputs; error handling and cleanup; concurrency; data and schema migration; public contract breaks; resource leaks; security regressions; deleted or weakened tests and untested new branches.
 
-**FR-19** The hunt pass shall return JSON validated against `HUNT_SCHEMA`: summary, spec (found, source, requirements), cross-PR notes, and findings with id, repo, PR number, file, line, severity (critical, high, medium), category, title, problem, failure scenario, evidence, confidence, cross_pr, spec_gap, affected_repos, suggested_fix.
+**FR-19** The hunt pass shall return JSON validated against `HUNT_SCHEMA`: summary, spec (found, source, requirements), cross-PR notes, findings with id, repo, PR number, file, line, severity (critical, high, medium), category, title, problem, failure scenario, evidence, confidence, cross_pr, spec_gap, affected_repos, suggested_fix, and notes with kind (risk, doc-gap, unverified-claim, pre-existing, scope), location, and text.
+
+**FR-19a** Notes are observations below the reporting bar: a suspected defect under 50% confidence, a behavior change the PR's docs or body do not state, a PR-body claim the model could not back from the checkout, a pre-existing defect on the changed path, or a change that reaches paths the PR body does not mention. Notes shall not go through the verify pass and shall never be posted to GitHub.
 
 **FR-20** The system shall save the raw hunt output to `hunt.json` before the verify pass starts, so a failed verify pass cannot lose it.
 
@@ -196,7 +198,7 @@ Acceptance:
 
 **FR-28** The system shall order findings by verdict (CONFIRMED, UNCERTAIN, REFUTED), then severity (critical, high, medium), then confidence descending.
 
-**FR-29** The report shall contain: the PR list with links; the summary; cross-PR notes when present; spec compliance with each requirement's status and evidence for non-met ones; each non-refuted finding with severity, verdict and confidence, title, repo and PR, file and line, category, problem, failure scenario, evidence, suggested fix, and flags CROSS-PR, SPEC-GAP, and AFFECTS {repo}; and refuted findings in a separate footer with the verifier's reasoning.
+**FR-29** The report shall contain: the PR list with links; the summary; cross-PR notes when present; spec compliance with each requirement's status and evidence for non-met ones; each non-refuted finding with severity, verdict and confidence, title, repo and PR, file and line, category, problem, failure scenario, evidence, suggested fix, and flags CROSS-PR, SPEC-GAP, and AFFECTS {repo}; refuted findings in a separate footer with the verifier's reasoning; the notes, each with kind, location and text, under a heading that says they are below the bar and not posted; and the total model cost and turn count of the session.
 
 **FR-30** The system shall write `findings.json` (full structured result), `report.md` (plain text report), `trace.jsonl` (one event per line), `context.md`, `hunt.json`, and the diff files into `reviews/{timestamp}[-{label}]/`.
 
@@ -214,7 +216,7 @@ Acceptance:
 
 **FR-35** `advreview review <refs...> | --input FILE | --input -` shall run a session and print the report with ANSI colors when attached to a terminal.
 
-**FR-36** `review` shall accept `--codebase`, `--model`, `--no-verify`, `--parallel`, `--max-turns`, `--verify-turns`, `--keep-workspace`.
+**FR-36** `review` shall accept `--codebase`, `--model`, `--no-verify`, `--parallel`, `--max-turns`, `--verify-turns`, `--keep-workspace`. `--parallel`, `--max-turns`, `--verify-turns` and the `serve` port shall be rejected with a clear error unless they are whole numbers of at least one, before any network call.
 
 **FR-37** `advreview post <session-dir>` shall walk the non-refuted findings and, for each, show the comment and accept `y` (post), `n` (skip), `e` (edit in `$EDITOR` then re-ask), `q` (stop).
 
@@ -222,7 +224,7 @@ Acceptance:
 
 **FR-38** `advreview serve [port]` shall serve a single HTML page on `localhost:8765` by default using only Node built-in modules.
 
-**FR-39** The page shall provide: a text area for PR links with a live parse preview (PR count and label); a codebase root field with live validation and repo count, remembered in the browser; a Review button, disabled until the input parses and the root exists; a trace pane that streams events live grouped by phase, with running cost and tool-call count; a report pane that renders the report when the session ends; a History dropdown that reopens any past session with its trace and report; a Copy report.md button.
+**FR-39** The page shall provide: a text area for PR links with a live parse preview (PR count and label); a codebase root field with live validation and repo count, remembered in the browser; a Review button, disabled until the input parses and the root exists; a trace pane that streams events live grouped by phase, with running cost and tool-call count; a report pane that renders the report when the session ends, including the notes section and the session's total cost; a History dropdown that reopens any past session with its trace and report; a Copy report.md button.
 
 **FR-40** The server shall expose: `GET /api/config`, `GET /api/parse`, `POST /api/review`, `GET /api/run`, `GET /api/events` (Server-Sent Events), `GET /api/sessions`, `GET /api/session`, `POST /api/post`.
 
@@ -238,7 +240,7 @@ Acceptance:
 
 **FR-45** The server shall refuse `POST /api/post` unless the body carries `confirmed: true`.
 
-**FR-46** A posted comment shall be an inline pull-request review comment at the finding's file and line on the exact head commit that was reviewed. If GitHub rejects the position, the system shall post a general PR comment that names the file and line instead, and report which happened.
+**FR-46** A posted comment shall be an inline pull-request review comment at the finding's file and line on the exact head commit that was reviewed. If GitHub rejects the position with 422, the system shall post a general PR comment that names the file and line instead, and report which happened. Any other failure (authentication, network, rate limit, unknown PR) shall be reported as an error and nothing else shall be posted for that finding.
 
 **FR-47** A posted finding shall show as posted in the UI with a link, and its checkbox shall be disabled.
 
@@ -256,7 +258,13 @@ Acceptance:
 
 **FR-52** A `gh` account that cannot see a repository shall produce an error naming the repository and the accounts tried.
 
-**FR-53** The web server shall survive any failure inside a session and report the error in the session's tab.
+**FR-53** The web server shall survive any failure inside a session and report the error in the session's tab. A session directory whose `findings.json` is unreadable or lacks the expected arrays shall be skipped by the History list, never fail it.
+
+**FR-54** When a model run reaches its turn cap without returning structured output, the system shall resume that same session once with a short wrap-up prompt and a cap of eight turns, asking for the result from what was already established. Only if that also returns nothing shall the run be treated as failed (FR-26 for a verify pass, FR-51 for the hunt).
+
+**FR-55** The web server shall refuse every state-changing request (`POST /api/review`, `POST /api/post`) that does not carry the header `x-advreview: 1`, with status 403, so a page on another origin cannot drive the reviewer's local server. The page adds the header to its own requests.
+
+**FR-56** A checkout failure (PR lookup, clone, worktree) after some PRs of the group are already checked out shall remove the worktrees created so far, record the error in the trace, and end the session.
 
 ---
 
@@ -305,9 +313,17 @@ Acceptance:
 | verification | object | verdict, confidence, reasoning, evidence, severity, failure_scenario; absent when `--no-verify` |
 | posted_url | string | UI only, set after a successful post |
 
+### 5.1a Note
+
+| Field | Type | Rule |
+|---|---|---|
+| kind | enum | risk, doc-gap, unverified-claim, pre-existing, scope |
+| location | string | file:line, "PR body", or a repo name |
+| text | string | two or three sentences |
+
 ### 5.2 Session result (`findings.json`)
 
-session, label, codebase, created, prs (owner, repo, number, url, title, head_sha), summary, spec, cross_pr_notes, findings (sorted).
+session, label, codebase, created, prs (owner, repo, number, url, title, head_sha), summary, spec, cross_pr_notes, findings (sorted), notes, cost_usd (sum over every model run, two decimals), turns (sum over every model run). Readers treat a missing `notes` as empty and a missing `cost_usd` as unknown, so older sessions still load.
 
 ### 5.3 Trace event (`trace.jsonl`)
 
@@ -322,20 +338,22 @@ Each requirement is verified by one of: **T** automated or manual test on a know
 | Requirements | Method | How |
 |---|---|---|
 | FR-1 to FR-4 | T | `npm test` runs `test/parse.test.js` against a paste with mixed forms, blank lines, and a label |
-| FR-5 to FR-11 | T, I | run against a repo present under the root and one absent; inspect `git worktree list` before and after |
-| FR-12 to FR-14 | I | read `context.md` of a session; confirm `--add-dir` arguments |
+| FR-5 to FR-11 | T, I | `test/review.test.js` covers repo lookup by origin; run against a repo present under the root and one absent; inspect `git worktree list` before and after |
+| FR-12 to FR-14 | T, I | `test/review.test.js` and `test/diffstat.test.js` check `context.md` content and the diff counts; confirm `--add-dir` arguments |
 | FR-15 to FR-20 | T, I | run on `psf/requests#7586` (expect PASS) and `psf/requests#7415` (expect the history-pickle regression); inspect `hunt.json` |
 | FR-21 to FR-27 | T | run on a group with a known false positive (`psf/requests#7520 + #7415` produced one refuted finding) |
-| FR-28 to FR-31 | I | compare `report.md` to `findings.json` |
+| FR-28 to FR-31 | T, I | `test/report.test.js` covers ordering, flags, notes, cost and the refuted footer; compare `report.md` to `findings.json` |
 | FR-32 to FR-34 | D | watch the trace pane during a run |
-| FR-35 to FR-37 | T | run `review --help`, run `post` on a saved session and answer `n` to all |
-| FR-38 to FR-42 | D | `advreview serve`, run a review, reload mid-run, reopen from History |
-| FR-43 to FR-47 | D, T | tick a finding, Post selected, press Stop; `curl` `/api/post` without `confirmed` and expect 400 |
-| FR-48 to FR-50 | T | ask the model to run `touch` in a session; expect a permission denial in the result |
-| FR-51 to FR-53 | T | point `--codebase` at a missing directory; kill `claude` during a verify pass |
+| FR-35 to FR-37 | T | `test/cli.test.js` runs `--help` and the flag validation; run `post` on a saved session and answer `n` to all |
+| FR-38 to FR-42 | T, D | `test/server.test.js` starts the server against a temporary reviews directory; `advreview serve`, run a review, reload mid-run, reopen from History |
+| FR-43 to FR-47 | D, T | `test/server.test.js` posts without `confirmed` and expects 400; `test/post.test.js` checks the 422-only fallback rule; tick a finding, Post selected, press Stop |
+| FR-48 to FR-50 | T | `test/claude.test.js` checks the allowlist names exact commands; ask the model to run `touch` in a session; expect a permission denial in the result |
+| FR-51 to FR-56 | T | `test/server.test.js` lists sessions beside a corrupt one and posts without the header expecting 403; point `--codebase` at a missing directory; run with `--max-turns 3` and watch the wrap-up resume; kill `claude` during a verify pass |
 | NFR-1 to NFR-7 | I | code and prompt review |
 
 Baseline evidence as of 2026-10-16: the whatfix rrweb chunkification group (7 PRs) produced 5 candidates, 4 confirmed, 1 refuted; the single-PR `psf/requests#7586` run produced PASS with 4 of 4 spec requirements met, then one medium finding after the dependent-project prompt was added.
+
+Evidence for version 1.2 (2026-10-23): a hand check of the `whatfix-analytics-api#364` + `product-analytics#100` session found the report correct on every defect claim but wrong on a file count it had made up (25 stated, 39 real), silent on a behavior change outside the PR body's stated scope, and accepting of a test claim it had not checked. FR-12, FR-16, FR-19a and FR-29 are the response.
 
 ---
 
@@ -345,6 +363,8 @@ Baseline evidence as of 2026-10-16: the whatfix rrweb chunkification group (7 PR
 |---|---|---|
 | O-1 | Reconnect a reloaded page to a running session by run id | Open |
 | O-2 | Per-finding `test_requirements` field, as the asdlc.io pattern suggests | Open |
-| O-3 | Explicit check of negated spec constraints ("must not") in the hunt prompt | Open |
+| O-3 | Explicit check of negated spec constraints ("must not") in the hunt prompt | Done in 1.2 (FR-16) |
 | O-4 | Parallel critic lanes (architecture, security, QA) with a merge pass | Deferred until single-pass misses are observed |
 | O-5 | Spec sourced from Jira or Confluence links in the PR body | Rejected; spec must be a PR in the group |
+| O-6 | A second, independent hunt pass when the first returns zero findings, merged before verify | Open; the notes channel is the cheaper first step |
+| O-7 | Pass existing review comments on the PR into the context so the hunt does not repeat them | Open |

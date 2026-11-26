@@ -12,6 +12,13 @@ import { verdictOf } from "./report.js";
 const UI = path.join(ROOT, "ui", "index.html");
 const RUNS = new Map();   // id -> {id, codebase, groups, events, waiters}
 
+/**
+ * Every state-changing request must carry this header. A browser only sends a custom header after a CORS
+ * preflight, which this server never answers, so a page on another origin cannot start a review or post a
+ * comment through the reviewer's local server.
+ */
+export const UI_HEADER = "x-advreview";
+
 function startRun(text, codebase) {
   const groups = parseGroups(text);
   if (!groups.length) throw new Error("no PR links found");
@@ -121,6 +128,7 @@ export function createServer() {
         return json(res, 404, { error: "not found" });
       }
       if (req.method === "POST") {
+        if (req.headers[UI_HEADER] !== "1") return json(res, 403, { error: `missing ${UI_HEADER} header; only the advreview page may change state` });
         const body = await readBody(req);
         if (u.pathname === "/api/review") return json(res, 200, publicRun(startRun(body.text || "", body.codebase)));
         if (u.pathname === "/api/post") {
@@ -131,6 +139,7 @@ export function createServer() {
       }
       json(res, 405, { error: "method not allowed" });
     } catch (e) {
+      if (res.headersSent) { res.end(); return; }
       json(res, /no findings.json|bad session|no such/.test(e.message) ? 404 : 400, { error: String(e.message || e) });
     }
   });

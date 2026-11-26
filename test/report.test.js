@@ -1,0 +1,59 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { renderReport, sortKey, findingComment, verdictOf } from "../src/report.js";
+
+const finding = (over) => ({
+  id: "F1", repo: "o/r", pr_number: 1, file: "a.js", line: 3, severity: "high", category: "regression",
+  title: "T", problem: "P", failure_scenario: "S", evidence: "E", confidence: 70, cross_pr: false, spec_gap: false,
+  affected_repos: [], suggested_fix: "", ...over,
+});
+
+const base = () => ({
+  label: "L", prs: [{ owner: "o", repo: "r", number: 1, url: "u", title: "t" }],
+  summary: "sum", cross_pr_notes: "", spec: { found: false, source: "", requirements: [] }, findings: [],
+});
+
+test("sortKey orders by verdict, then severity, then confidence", () => {
+  const a = finding({ id: "a", severity: "medium", verification: { verdict: "CONFIRMED" } });
+  const b = finding({ id: "b", severity: "critical", verification: { verdict: "UNCERTAIN" } });
+  const c = finding({ id: "c", severity: "medium", confidence: 90, verification: { verdict: "CONFIRMED" } });
+  const d = finding({ id: "d", verification: { verdict: "REFUTED" } });
+  assert.deepEqual([d, b, a, c].sort(sortKey).map((f) => f.id), ["c", "a", "b", "d"]);
+  assert.equal(verdictOf(finding()), "CONFIRMED");
+});
+
+test("renderReport shows PASS, notes section and cost; omits notes when absent", () => {
+  const r = base();
+  const plain = renderReport(r, false);
+  assert.match(plain, /## PASS · no findings survived verification/);
+  assert.match(plain, /0 confirmed · 0 uncertain · 0 unverified · 0 refuted/);
+  assert.doesNotMatch(plain, /## Notes/);
+
+  r.notes = [{ kind: "scope", location: "src/x.js:10", text: "also reaches v1" }];
+  r.cost_usd = 3.456; r.turns = 42;
+  const withNotes = renderReport(r, false);
+  assert.match(withNotes, /## Notes \(1, below the reporting bar, not posted\)/);
+  assert.match(withNotes, /- SCOPE  src\/x.js:10\n    also reaches v1/);
+  assert.match(withNotes, /Model cost \$3\.46 over 42 turns/);
+});
+
+test("renderReport lists live findings with flags and refuted ones in the footer", () => {
+  const r = base();
+  r.findings = [
+    finding({ id: "F1", cross_pr: true, affected_repos: ["other"], verification: { verdict: "CONFIRMED", confidence: 80, reasoning: "ok" } }),
+    finding({ id: "F2", title: "dead", verification: { verdict: "REFUTED", confidence: 90, reasoning: "guarded" } }),
+  ];
+  const out = renderReport(r, false);
+  assert.match(out, /## Findings \(1 reported, 1 refuted on verify\)/);
+  assert.match(out, /HIGH · regression · T  \[CONFIRMED 80%\]  CROSS-PR AFFECTS other/);
+  assert.match(out, /F1 · o\/r#1 · a\.js:3/);
+  assert.match(out, /Why it matters: P/);
+  assert.match(out, /Fails when: S/);
+  assert.match(out, /## Refuted \(not reported\)\n- F2 dead: guarded/);
+});
+
+test("findingComment uses the verifier's confidence when present", () => {
+  const c = findingComment(finding({ suggested_fix: "do x", verification: { verdict: "CONFIRMED", confidence: 95 } }));
+  assert.match(c, /confidence 95%/);
+  assert.match(c, /\*\*Suggested fix:\*\* do x/);
+});

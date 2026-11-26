@@ -41,8 +41,9 @@ export function findLocalRepo(owner, repo, codebase) {
 export function ensureClone(owner, repo, codebase) {
   const local = findLocalRepo(owner, repo, codebase);
   if (local) {
+    // No --prune here: the developer's remote-tracking refs are theirs, the tool only adds the PR ref.
     log(`using local clone ${local} (fetch origin)`);
-    git(["fetch", "--prune", "origin"], local);
+    git(["fetch", "origin"], local);
     return local;
   }
   const dir = path.join(CACHE, "repos", `${owner}__${repo}`);

@@ -8,6 +8,7 @@ import { Emitter } from "./emitter.js";
 import { prView, prDiff } from "./gh.js";
 import { DEFAULT_CODEBASE, expand, listRepos, ensureClone, worktreeForPr, removeWorktree, isCacheClone } from "./checkout.js";
 import { claudeJson } from "./claude.js";
+import { diffStats, renderDiffStats } from "./diffstat.js";
 import { renderReport, sortKey, verdictOf } from "./report.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -32,7 +33,11 @@ function timestamp() {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-function buildContext(group, sessionDir, label, codebase) {
+/**
+ * Write context.md. Exported so the shape can be tested without gh or claude.
+ * @param {Array<{owner, repo, pr, worktree, diffFile, stats}>} group
+ */
+export function buildContext(group, sessionDir, label, codebase) {
   const ws = path.join(sessionDir, "ws");
   const lines = ["# PR group under review" + (label ? `: ${label}` : ""), ""];
   if (label) lines.push(`The human labeled this group **${label}**. Treat that as the feature name; the PRs implement it together.`, "");
@@ -56,8 +61,9 @@ function buildContext(group, sessionDir, label, codebase) {
       `- Head: \`${pr.headRefName}\` @ ${pr.headRefOid.slice(0, 10)}`,
       `- Full checkout at PR head: \`${g.worktree}\``,
       `- Diff file: \`${g.diffFile}\``,
+      ...renderDiffStats(g.stats),
       `- Changed files (${pr.files.length}): ${files}`, "",
-      "### PR body", "", (pr.body || "").trim() || "(empty)", "");
+      "### PR body (the author's claims, not evidence)", "", (pr.body || "").trim() || "(empty)", "");
   }
   const ctx = path.join(sessionDir, "context.md");
   fs.writeFileSync(ctx, lines.join("\n"));
@@ -76,7 +82,7 @@ async function pool(items, limit, fn) {
   async function worker() {
     while (next < items.length) { const i = next++; results[i] = await fn(items[i]); }
   }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
   return results;
 }
 
@@ -107,16 +113,25 @@ export async function reviewGroup(label, prRefs, opts = {}) {
   emit.emit("info", `session dir: ${sessionDir}`, "checkout", { session: sessionDir, label });
 
   const group = [];
-  for (const { owner, repo, number } of refs) {
-    const pr = prView(owner, repo, number);
-    const clone = ensureClone(owner, repo, codebase);
-    const sameRepo = refs.filter((r) => r.repo === repo).length;
-    const wtName = sameRepo === 1 ? repo : `${repo}-pr${number}`;
-    const worktree = worktreeForPr(clone, pr, path.join(ws, wtName));
-    const diffFile = path.join(sessionDir, `${owner}__${repo}__pr${number}.diff`);
-    fs.writeFileSync(diffFile, prDiff(owner, repo, number));
-    group.push({ owner, repo, pr, clone, worktree, diffFile });
-    emit.emit("ok", `${repo}#${number} · ${isCacheClone(clone) ? "cloned" : "local clone"} · ${pr.files.length} files · ${pr.title}`, "checkout");
+  try {
+    for (const { owner, repo, number } of refs) {
+      const pr = prView(owner, repo, number);
+      const clone = ensureClone(owner, repo, codebase);
+      const sameRepo = refs.filter((r) => r.repo === repo).length;
+      const wtName = sameRepo === 1 ? repo : `${repo}-pr${number}`;
+      const worktree = worktreeForPr(clone, pr, path.join(ws, wtName));
+      const diffFile = path.join(sessionDir, `${owner}__${repo}__pr${number}.diff`);
+      const diff = prDiff(owner, repo, number);
+      fs.writeFileSync(diffFile, diff);
+      const stats = diffStats(diff);
+      group.push({ owner, repo, pr, clone, worktree, diffFile, stats });
+      emit.emit("ok", `${repo}#${number} · ${isCacheClone(clone) ? "cloned" : "local clone"} · ${stats.totals.files} files +${stats.totals.added} -${stats.totals.removed} · ${pr.title}`, "checkout");
+    }
+  } catch (e) {
+    emit.emit("error", String(e.message || e), "checkout");
+    cleanup(group, ws, o.keepWorkspace);
+    emit.close();
+    throw e;
   }
 
   const ctx = buildContext(group, sessionDir, label, codebase);
@@ -124,9 +139,14 @@ export async function reviewGroup(label, prRefs, opts = {}) {
 
   const common = { cwd: ws, addDirs: [sessionDir, codebase], model: o.model, emit };
   let hunt;
+  let cost = 0;
+  let turns = 0;
   try {
-    hunt = await claudeJson({ ...common, prompt: loadPrompt("hunt.md", { CONTEXT_FILE: ctx, WORKSPACE: ws, CODEBASE: codebase }),
+    const run = await claudeJson({ ...common, prompt: loadPrompt("hunt.md", { CONTEXT_FILE: ctx, WORKSPACE: ws, CODEBASE: codebase }),
       schema: HUNT_SCHEMA, maxTurns: o.maxTurns, tag: "hunt", phase: "hunt" });
+    hunt = run.data;
+    cost += run.cost;
+    turns += run.turns;
   } catch (e) {
     emit.emit("error", String(e.message || e), "hunt");
     cleanup(group, ws, o.keepWorkspace);
@@ -136,17 +156,21 @@ export async function reviewGroup(label, prRefs, opts = {}) {
   fs.writeFileSync(path.join(sessionDir, "hunt.json"), JSON.stringify(hunt, null, 2));
 
   const findings = hunt.findings;
+  const notes = hunt.notes ?? [];
   findings.forEach((f, i) => { f.id = `F${i + 1}`; });
   const specNote = hunt.spec.found ? `found, ${hunt.spec.requirements.length} reqs` : "not found";
-  emit.emit("ok", `Hunt done · ${findings.length} candidate finding(s) · spec ${specNote}`, "hunt", { findings: findings.length });
+  emit.emit("ok", `Hunt done · ${findings.length} candidate finding(s) · ${notes.length} note(s) · spec ${specNote}`, "hunt", { findings: findings.length });
 
   if (findings.length && !o.noVerify) {
     let done = 0;
     await pool(findings, o.parallel, async (f) => {
       let v;
       try {
-        v = await claudeJson({ ...common, prompt: loadPrompt("verify.md", { CONTEXT_FILE: ctx, WORKSPACE: ws, CODEBASE: codebase, FINDING: JSON.stringify(f, null, 2) }),
+        const run = await claudeJson({ ...common, prompt: loadPrompt("verify.md", { CONTEXT_FILE: ctx, WORKSPACE: ws, CODEBASE: codebase, FINDING: JSON.stringify(f, null, 2) }),
           schema: VERIFY_SCHEMA, maxTurns: o.verifyTurns, tag: `verify ${f.id}`, phase: "verify" });
+        v = run.data;
+        cost += run.cost;
+        turns += run.turns;
       } catch (e) {
         emit.emit("warn", `verify ${f.id} failed, keeping finding as UNCERTAIN: ${e.message}`, "verify");
         v = { verdict: "UNCERTAIN", confidence: f.confidence, reasoning: `verify pass failed: ${e.message}`, evidence: "", severity: f.severity, failure_scenario: f.failure_scenario };
@@ -168,13 +192,15 @@ export async function reviewGroup(label, prRefs, opts = {}) {
     prs: group.map((g) => ({ owner: g.owner, repo: g.repo, number: g.pr.number, url: g.pr.url, title: g.pr.title, head_sha: g.pr.headRefOid })),
     summary: hunt.summary, spec: hunt.spec, cross_pr_notes: hunt.cross_pr_notes,
     findings: [...findings].sort(sortKey),
+    notes,
+    cost_usd: Math.round(cost * 100) / 100, turns,
   };
   fs.writeFileSync(path.join(sessionDir, "findings.json"), JSON.stringify(result, null, 2));
   fs.writeFileSync(path.join(sessionDir, "report.md"), renderReport(result, false));
 
   cleanup(group, ws, o.keepWorkspace);
   const live = findings.filter((f) => verdictOf(f) !== "REFUTED").length;
-  emit.emit("done", `Saved ${path.basename(sessionDir)}/report.md · ${live} finding(s) reported`, "done", { session: sessionDir, findings: live });
+  emit.emit("done", `Saved ${path.basename(sessionDir)}/report.md · ${live} finding(s) reported · ${notes.length} note(s)`, "done", { session: sessionDir, findings: live });
   emit.close();
 
   if (!o.quiet) {
@@ -203,6 +229,7 @@ export function loadSession(name) {
   return { findings, trace, report_md: fs.existsSync(rm) ? fs.readFileSync(rm, "utf8") : "" };
 }
 
+/** Past sessions, newest first. A session whose findings.json is unreadable or malformed is skipped, never fatal. */
 export function listSessions() {
   if (!fs.existsSync(REVIEWS)) return [];
   const out = [];
@@ -211,6 +238,7 @@ export function listSessions() {
     if (!fs.existsSync(fj)) continue;
     let r;
     try { r = JSON.parse(fs.readFileSync(fj, "utf8")); } catch { continue; }
+    if (!r || !Array.isArray(r.prs) || !Array.isArray(r.findings)) continue;
     out.push({ session: name, label: r.label || "", created: r.created,
       prs: r.prs.map((p) => `${p.repo}#${p.number}`),
       findings: r.findings.filter((f) => verdictOf(f) !== "REFUTED").length });

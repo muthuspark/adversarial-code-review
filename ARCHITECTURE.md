@@ -25,11 +25,12 @@ flowchart LR
         EM[Emitter\ntrace.jsonl + sink]
         GP[Group parser]
         CO[Checkout manager]
+        DS[Diff stats\ncounts, tests touched]
         HP[Hunt pass]
         VP[Verify pass\nN parallel]
         RP[Report renderer]
         PO[Poster\ninteractive y/n/e/q]
-        CLI --> GP --> CO --> HP --> VP --> RP
+        CLI --> GP --> CO --> DS --> HP --> VP --> RP
         CLI --> PO
     end
 
@@ -102,10 +103,11 @@ sequenceDiagram
     loop each PR in group
         A->>GH: pr view --json (meta, body, head SHA, files)
         A->>GH: pr diff
+        A->>A: diffStats: files, lines, new/deleted, existing tests touched
         A->>G: find repo under codebase root by origin URL, fetch origin
         A->>G: fetch pull/N/head, worktree add --detach ws/<repo>
     end
-    A->>A: write context.md (PR bodies, checkout paths, diff paths, list of all repos under codebase root)
+    A->>A: write context.md (PR bodies as claims, diff stats, checkout paths, diff paths, list of all repos under codebase root)
 
     rect rgb(255,245,230)
         note over A,C: Hunt pass (one run for the whole group)
@@ -114,7 +116,11 @@ sequenceDiagram
             C-->>A: tool_use / text event
             A->>A: Emitter: trace.jsonl + sink (UI)
         end
-        C-->>A: result: structured JSON: summary, spec, cross_pr_notes, findings[]
+        opt turn cap reached without a result
+            A->>C: --resume <session> "wrap up now", --max-turns 8
+            C-->>A: result from what was already established
+        end
+        C-->>A: result: structured JSON: summary, spec, cross_pr_notes, findings[], notes[]
         A->>A: save hunt.json
     end
 
@@ -127,7 +133,7 @@ sequenceDiagram
         end
     end
 
-    A->>A: sort, save findings.json + report.md, remove worktrees
+    A->>A: sort, save findings.json (findings, notes, cost) + report.md, remove worktrees
     A-->>H: terminal report
 
     opt later, after reading
@@ -136,9 +142,16 @@ sequenceDiagram
             A-->>H: show comment, ask y/n/e/q
             H->>A: y
             A->>GH: api pulls/N/comments (inline at file:line)
+            opt GitHub answers 422 (position not in diff)
+                A->>GH: pr comment (general, names file:line)
+            end
         end
     end
 ```
+
+The same verify pass can also hit its turn cap; it gets the same one-shot
+wrap-up. If the wrap-up still returns nothing, the hunt fails the session and
+a verify failure keeps its finding as UNCERTAIN.
 
 ## 3. Finding lifecycle
 
@@ -167,6 +180,20 @@ stateDiagram-v2
 
 Severity can change on `Confirmed`: the verifier may correct the hunt pass's
 severity and rewrite the failure scenario with a more precise one.
+
+`Posted` has two shapes. The inline review comment at file:line on the
+reviewed commit is tried first. Only when GitHub answers 422 (the position is
+not part of the diff) does the poster fall back to a general PR comment that
+names the file and line. Any other refusal (auth, network, rate limit) is an
+error and nothing else is attempted, so a comment is never posted blindly.
+
+Notes are not findings and have no lifecycle. The hunt pass returns them in
+`notes[]`, each with a kind (`risk`, `doc-gap`, `unverified-claim`,
+`pre-existing`, `scope`), a location, and two or three sentences. They skip
+the verify pass, appear at the end of the report under "Notes", and are never
+posted. They exist so an observation below the 50% bar, a PR-body claim the
+reviewer could not back from the checkout, or a change that reaches paths the
+PR body does not mention is written down instead of buried in the summary.
 
 ## 4. Input parsing
 
@@ -203,6 +230,12 @@ classDiagram
         cross_pr_notes: string
         spec: Spec
         findings: Finding[]
+        notes: Note[]
+    }
+    class Note {
+        kind: risk | doc-gap | unverified-claim | pre-existing | scope
+        location: string  file:line, PR body, or a repo name
+        text: string
     }
     class Spec {
         found: bool
@@ -249,6 +282,9 @@ classDiagram
         prs: PrRef[]
         summary, spec, cross_pr_notes
         findings: Finding[] sorted
+        notes: Note[]
+        cost_usd: number  all model runs
+        turns: int  all model runs
     }
     class PrRef {
         owner, repo, number
@@ -257,13 +293,17 @@ classDiagram
     HuntResult *-- Spec
     Spec *-- Requirement
     HuntResult *-- Finding
+    HuntResult *-- Note
     Finding o-- Verification
+    SessionResult *-- Note
     SessionResult *-- PrRef
     SessionResult *-- Finding
 ```
 
 `head_sha` on `PrRef` is what the poster uses as `commit_id`, so comments
-land on the exact commit that was reviewed.
+land on the exact commit that was reviewed. `notes`, `cost_usd` and `turns`
+are additions; a `findings.json` written before them still loads, and the
+report and UI treat a missing `notes` as empty.
 
 ## 6. Modules
 
@@ -281,7 +321,8 @@ flowchart TD
     REV --> EMIT[src/emitter.js\nEmitter, toolSummary]
     REV --> GH[src/gh.js\nghEnv, prView, prDiff]
     REV --> CO[src/checkout.js\nlistRepos, ensureClone, worktreeForPr]
-    REV --> CL[src/claude.js\nclaudeJson]
+    REV --> DS[src/diffstat.js\ndiffStats, renderDiffStats]
+    REV --> CL[src/claude.js\nclaudeJson, classifyEvent]
     REV --> REP[src/report.js\nrenderReport, sortKey, findingComment]
     POST --> REP
     POST --> GH
@@ -291,7 +332,13 @@ flowchart TD
 
 Rules: `src/claude.js` is the only module that spawns `claude`; `src/gh.js`
 is the only module that runs `gh`; `src/post.js` is the only module that
-writes to GitHub.
+writes to GitHub. `src/diffstat.js` is pure: it reads a diff string and
+returns counts, so every number about the diff in `context.md` comes from
+code, not from the model.
+
+`claudeJson` returns `{data, cost, turns}`. When a run ends at its turn cap
+with no structured output, it resumes the same session once with a short
+wrap-up prompt (`WRAP_UP_TURNS` turns) before giving up.
 
 ## 7. Session directory
 
@@ -299,11 +346,11 @@ What one run leaves on disk.
 
 ```
 reviews/20261015-181610-screen-management/
-├── context.md                      PR bodies, checkout paths, diff paths, label, repos under codebase root
+├── context.md                      PR bodies (marked as claims), diff stats, checkout paths, diff paths, label, repos under codebase root
 ├── <owner>__<repo>__pr<N>.diff     one per PR, read by the hunt pass
 ├── hunt.json                       raw hunt output (survives a failed verify)
 ├── trace.jsonl                     one event per line: ts, phase, kind, msg (tool calls, notes, verdicts)
-├── findings.json                   hunt + verification, sorted; input to `post`
+├── findings.json                   hunt + verification, sorted; notes; total cost and turns; input to `post`
 ├── report.md                       the terminal report, plain text
 └── ws/                             worktrees; removed unless --keep-workspace
 ```
@@ -366,6 +413,16 @@ Endpoints:
 | GET | `/api/session?name=` | one session: findings, trace, report.md |
 | POST | `/api/post` | post one finding; refused without `confirmed: true` |
 
+Every POST must carry the header `x-advreview: 1`, which the page adds to its
+`fetch` calls. A browser sends a custom header cross-origin only after a CORS
+preflight, and this server never answers one, so a page on another site
+cannot start a review or post a comment through the reviewer's local server.
+A POST without the header gets 403.
+
+The report pane renders, in order: codebase root, PR links, summary, cross-PR
+check, spec table, findings (live, then refuted), notes, and the total model
+cost and turns.
+
 Trace event kinds: `info`, `ok`, `warn`, `error`, `tool`, `text`, `verdict`,
 `done`, plus server-only `status` and `run_done`. Phases: `checkout`, `hunt`,
 `verify`, `done`.
@@ -403,3 +460,21 @@ Trace event kinds: `info`, `ok`, `warn`, `error`, `tool`, `text`, `verdict`,
 - **Node built-ins only, single HTML file.** No npm dependencies, no build,
   no framework updates. The UI is a thin view over the same functions the
   CLI calls.
+- **Facts from code, judgment from the model.** File counts, line counts,
+  new and deleted files, and which existing tests the diff touches are
+  computed by `src/diffstat.js` and stated in `context.md`. A model that
+  counts gets it wrong often enough to undermine a report that is otherwise
+  right.
+- **A notes channel beside the findings.** The 50% bar keeps the findings
+  list short, but a reviewer still wants to hear "the PR body says V3 only,
+  the change lands on v1 and v2 too" or "this test claim could not be
+  checked". Notes carry those without the cost of a verify pass and without
+  ever being posted.
+- **PR bodies are claims.** The context labels the body as the author's
+  claims and the hunt prompt says a test claim is backed only by a test in
+  the checkout. Spec rows marked met need code evidence; a change that
+  spills outside the requirement's stated scope is partial.
+- **Degrade, do not lose.** A hunt that spends all its turns reading is
+  resumed once and told to answer from what it has. The read-only allowlist
+  names exact commands (`ls`, `cat *`) rather than prefixes, so `lsof` and
+  `catch` are not admitted by accident.
