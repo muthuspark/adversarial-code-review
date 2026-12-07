@@ -15,6 +15,7 @@ tools are `gh`, `git`, and `claude`.
 - `SPEC.md`: software requirements specification, numbered FR/NFR requirements with acceptance and verification. Read it before changing behavior.
 - `ARCHITECTURE.md`: diagrams and data shapes. Read it before changing anything.
 - `README.md`: starting and using the web UI, accepted PR forms, env vars. CLI flags live in the `--help` text in `bin/advreview.js`.
+- `changelog.md`: versioned list of user-visible changes, newest first.
 - `reviews/`: output sessions. Never edit by hand, never commit.
 
 ## Keep SPEC.md and ARCHITECTURE.md in sync
@@ -47,6 +48,34 @@ Rules:
 3. If a change is purely internal (refactor, rename of a local variable, log wording), no update is needed. Say so explicitly when you report done.
 4. If you are unsure whether a section is affected, re-read that section and decide. Do not skip.
 5. Prompt changes (`prompts/*.md`) that change what the model is asked to return or how it decides need §3 or §5 updated; wording-only edits do not.
+
+## Update changelog.md before every push
+
+Every push that changes code, prompts, the UI, flags, or documented behavior
+must update `changelog.md` in a commit included in that push. Do not push
+without it.
+
+1. Add the change to the top block if that version is not released yet.
+   Otherwise start a new block above it and bump `version` in `package.json`
+   to match: patch for fixes only, minor for new features or changed
+   behavior, major for a break in session files, flags, or the HTTP API.
+2. Keep the block format exactly:
+   ```
+   DD.MM.YYYY - X.Y.Z
+   ------------------
+   New Features:
+   - one line per change
+   Fixed Bugs:
+   - one line per change
+   Other Changes:
+   - one line per change
+   ```
+   Leave out a section that has no entries. One blank line between blocks.
+3. Write each entry as one crisp line a user can read: what changed and why
+   it matters to them. No file names unless the user sees them (flags,
+   session files). No commit hashes.
+4. A push that changes only tests, comments, or internal refactors needs no
+   entry. Say so when you report the push.
 
 ## Conventions
 

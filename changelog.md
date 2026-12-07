@@ -1,0 +1,59 @@
+07.12.2026 - 1.3.0
+------------------
+New Features:
+- The hunt pass now runs as four parallel lanes (contracts, behavior, state, tests-spec), each with its own focus and full turn budget, to find more defects per review.
+- Each lane still reads every PR of the group in one context, so cross-PR and cross-repo checks are not split up.
+- Lane results are merged in code, not by a model: duplicate findings collapse into the stronger copy, and notes are deduped by kind and location.
+- Findings found by more than one lane carry an "N LANES" flag in the report and the web UI, and sort ahead of single-lane findings of the same verdict and severity.
+- New flag --lanes: all (default), single (the one-run hunt from 1.2), or a comma list of lane names.
+- Each lane's raw output is saved to hunt-lanes/<lane>.json in the session directory.
+- The report and the web UI show which lanes ran, which failed, and how many raw candidates were merged.
+Other Changes:
+- A failed lane is dropped with a warning; a session fails only when every lane fails.
+- The verifier no longer sees which lanes found a finding, so lane agreement cannot sway its verdict.
+- --max-turns now caps each lane, so a large review can cost up to four times the 1.2 hunt.
+- Removed the OpenQodex configuration from the repository.
+- Added a changelog.
+
+26.11.2026 - 1.2.0
+------------------
+New Features:
+- Notes: observations below the 50% reporting bar (risk, doc-gap, unverified-claim, pre-existing, scope) are listed at the end of the report and never posted.
+- File counts, line counts, new and deleted files, and touched test files are computed by the tool and stated in the context, so the report no longer miscounts.
+- PR bodies are treated as the author's claims; a "tested" line counts only when a test or commit in the checkout backs it.
+- The hunt checks every path that reaches a changed shared function against the scope the PR body states.
+- Negated spec requirements ("must not", "unchanged") need the same evidence as positive ones.
+- A model run that hits its turn cap is resumed once and told to answer from what it already found, instead of losing the work.
+- The report and the web UI show a pass or review-needed status line with confirmed, uncertain, unverified and refuted counts, plus the total model cost and turns.
+Fixed Bugs:
+- Posting fell back to a general PR comment on any error; it now falls back only when GitHub rejects the line position (422) and reports every other failure.
+- A finding could be matched to the wrong PR when two repos shared a name; it is now matched on owner and repo.
+- Non-numeric or zero values for --parallel, --max-turns, --verify-turns and the serve port were accepted silently; they are now rejected before any network call.
+- The read-only allowlist matched command prefixes, so "ls" also admitted "lsof"; it now names exact commands.
+- Fetching a local repo pruned the developer's remote-tracking branches; it no longer prunes.
+- A session directory with a broken findings.json could break the History list; it is now skipped.
+- A checkout failure partway through a group left worktrees behind; they are now removed.
+Other Changes:
+- The local server refuses state-changing requests without the x-advreview header, so another website cannot start a review or post a comment through it.
+- Added unit tests for the CLI, model runner, diff stats, emitter, poster, report, review context and server.
+
+20.10.2026 - 1.1.0
+------------------
+Other Changes:
+- Restyled the web UI on the Skyfall AI design system: white canvas, near-black ink, one electric blue accent, hairline borders, Geist and Geist Mono fonts.
+- Added a header mosaic that shimmers only while a review is running.
+- Fixed trace rows of kind verdict picking up the finding verdict chip style.
+- Rewrote the README around starting and using the web UI, with a screenshot and the accepted PR link forms.
+
+19.10.2026 - 1.0.0
+------------------
+New Features:
+- First release of advreview: adversarial review of one or more dependent GitHub PRs using the local claude CLI.
+- Hunt pass: one model run reads every diff and the full checkout of each PR repo, plus every other repo under the codebase root, to find regressions.
+- Verify pass: each candidate finding goes to a fresh model run told to refute it, giving a CONFIRMED, REFUTED or UNCERTAIN verdict.
+- Spec check: requirements found in the PR group are marked met, partial, missing or contradicted.
+- Report in the terminal and in report.md, with findings sorted by verdict, severity and confidence.
+- Web UI on localhost:8765 with a live trace, the report, session history and a per-finding post dialog.
+- Posting to GitHub only after a person confirms each comment, inline at the reviewed file and line.
+- Repos are found under one codebase root by origin URL and checked out as worktrees, so the developer's own branches stay untouched.
+- Node.js built-ins only, no npm dependencies, no build step.

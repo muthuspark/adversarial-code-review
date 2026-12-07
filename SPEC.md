@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Document | SRS for advreview, adversarial pull-request review tool |
-| Version | 1.2 |
-| Status | Baseline, matches the code as of 2026-10-23 |
+| Version | 1.3 |
+| Status | Baseline, matches the code as of 2026-12-07 |
 | Format | IEEE 29148 style: introduction, overall description, specific requirements, verification |
 | Owner | Muthukrishnan Thukkaram |
 | Related | `ARCHITECTURE.md` (design), `README.md` (usage), `package.json`, `prompts/hunt.md`, `prompts/verify.md` |
