@@ -102,3 +102,25 @@ test("POST /api/review rejects text without PR links and a missing codebase root
   assert.equal(r2.status, 400);
   assert.match((await r2.json()).error, /codebase root not found/);
 });
+
+test("a finding on a local change is never posted; /api/local and /api/repos answer for a codebase", async () => {
+  const dir = path.join(OUT, "20260104-000000-local");
+  fs.mkdirSync(dir);
+  const local = { ...good, prs: [{ owner: "o", repo: "r", number: 0, url: "", title: "t", head_sha: "abc", kind: "local", local: { path: "/x", branch: "b", scope: "all" } }],
+    findings: [{ ...good.findings[1], pr_number: 0 }] };
+  fs.writeFileSync(path.join(dir, "findings.json"), JSON.stringify(local));
+  const r = await fetch(`${base}/api/post`, { method: "POST", headers: { "Content-Type": "application/json", [UI_HEADER]: "1" },
+    body: JSON.stringify({ session: "20260104-000000-local", id: "F2", body: "b", confirmed: true }) });
+  assert.equal(r.status, 400);
+  assert.match((await r.json()).error, /F2 is on a local change, which has no PR to comment on/);
+  const s = await (await fetch(`${base}/api/session?name=20260104-000000-local`)).json();
+  assert.match(s.fix_prompts.F2, /### F2 MEDIUM: t2/);
+  assert.match(s.fixes_md, /# Fix the findings of an adversarial review/);
+  assert.ok(listSessions().find((x) => x.session === "20260104-000000-local").prs.includes("r (local)"));
+  const missing = await fetch(`${base}/api/local?ref=${encodeURIComponent("local:/no/such/dir")}&codebase=${encodeURIComponent(OUT)}`);
+  assert.equal(missing.status, 404);
+  assert.match((await missing.json()).error, /no directory/);
+  const bad = await fetch(`${base}/api/local?ref=${encodeURIComponent("local:x scope=wide")}`);
+  assert.equal(bad.status, 400);
+  assert.deepEqual(await (await fetch(`${base}/api/repos?codebase=${encodeURIComponent(OUT)}`)).json(), []);
+});

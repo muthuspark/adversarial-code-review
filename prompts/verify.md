@@ -12,6 +12,11 @@ and look for the evidence that kills it.
   (dependent projects at the developer's current checkout).
 - The finding, below.
 
+A finding with `pr_number` 0 is on a local change: work that has no PR
+yet. The context file gives its worktree (a snapshot of the change), its
+diff against the commit it branched from, and its commit messages in
+place of a PR body. Verify it exactly as you would a PR finding.
+
 ## Process
 
 1. Go to the cited file and line in the checkout. Read the full function and

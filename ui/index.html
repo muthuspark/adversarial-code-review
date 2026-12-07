@@ -169,6 +169,24 @@
   summary .verdict.unverified { background: var(--gray-wash); color: var(--muted); }
   .flag { background: transparent; color: var(--muted); border: 1px solid var(--line); padding: 1px 9px; }
   .flag.proven { background: var(--blue); color: var(--paper); border-color: var(--blue); }
+  .flag.new { color: var(--amber-text); border-color: var(--amber-wash); background: var(--amber-wash); }
+  .flag.open { color: var(--ink); border-color: var(--line); background: var(--gray-wash); }
+  .flag.local { color: var(--blue); border-color: var(--blue-80); }
+  .local-pick { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; border-top: 1px solid var(--line); font-family: var(--mono); letter-spacing: .04em; }
+  .local-pick .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .local-pick select { flex: 1 1 160px; min-width: 0; }
+  .local-pick #lScope { flex: 0 0 auto; }
+  .local-pick input { flex: 0 1 130px; min-width: 0; padding: 6px 8px; font-family: var(--mono); font-size: 12px; }
+  .local-pick .hint { font-family: var(--sans); letter-spacing: 0; }
+  .previews { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .previews li { font: 12px/16px var(--mono); letter-spacing: .01em; color: var(--muted); }
+  .previews li b { color: var(--ink); font-weight: 500; }
+  .previews li .err { font-family: var(--sans); }
+  .prs .localchip { font-family: var(--mono); font-size: 12px; letter-spacing: .02em; color: var(--blue); }
+  .delta { border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 16px; }
+  .delta ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; line-height: 20px; }
+  .delta li .loc { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .finding .det .tools { margin-top: 12px; display: flex; gap: 8px; }
   .flag.repro { background: var(--blue-90); color: var(--ink); border-color: var(--blue-90); }
   .report-count.proven { background: var(--blue); color: var(--paper); }
   .finding .det .proof { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); }
@@ -223,7 +241,7 @@
 <header>
   <canvas id="field" aria-hidden="true"></canvas>
   <h1>advreview</h1>
-  <span class="sub">adversarial PR review · local claude CLI · read-only unless you ask for proofs · nothing posts without your OK</span>
+  <span class="sub">adversarial review of PRs and local changes · local claude CLI · read-only unless you ask for proofs · nothing posts without your OK</span>
   <div class="right">
     <label>History <select id="history"><option value="">past sessions…</option></select></label>
   </div>
@@ -233,12 +251,27 @@
 
 <main>
 <section class="panel input">
-  <h2>PR input</h2>
+  <h2>Review input</h2>
   <div class="entry">
   <div>
-    <textarea id="text" placeholder="Paste PR links, one per line. All of them are reviewed together as one dependent set. A plain text line names the set."></textarea>
-    <div class="hint" id="parsed">Paste PR links. All of them are reviewed together as one dependent set.</div>
+    <textarea id="text" placeholder="Paste PR links, one per line, and add local changes below. Everything listed is reviewed together as one dependent set. A plain text line names the set.&#10;&#10;local:api scope=all base=origin/main reviews work in a repo before any PR exists."></textarea>
+    <div class="hint" id="parsed">Paste PR links or add a local change. Everything listed is reviewed together as one dependent set.</div>
+    <ul class="previews" id="previews"></ul>
   </div>
+  </div>
+  <div class="local-pick">
+    <span class="hint">Local changes: review a repo before any PR exists. Nothing in it is changed; the reviewer reads a snapshot.</span>
+    <div class="row">
+      <select id="lRepo" aria-label="repository under the codebase root"><option value="">repo…</option></select>
+      <select id="lScope" aria-label="what to review" title="what to review, against the base">
+        <option value="all" title="committed, staged, unstaged and untracked changes">all changes</option>
+        <option value="tracked" title="committed, staged and unstaged changes to tracked files">tracked</option>
+        <option value="staged" title="committed and staged changes">staged</option>
+        <option value="committed" title="committed changes only">committed</option>
+      </select>
+      <input type="text" id="lBase" placeholder="base: auto" aria-label="base branch, empty for auto" title="compare with the merge base of HEAD and this ref; empty picks origin/HEAD, origin/main, main, ...">
+      <button class="btn secondary small" id="lAdd" disabled>Add</button>
+    </div>
   </div>
   <div class="opts">
     <label class="hint field">Codebase root (all platform repos)
@@ -253,6 +286,7 @@
       <p class="hint">Read-only by default: the reviewer reads code and git history, never runs it. Tick "Prove findings" to let it run tests in throwaway worktrees.</p>
       <p class="hint">Include the spec PR (OpenSpec change) so requirements get validated.</p>
       <p class="hint">Every repo under the codebase root is searched for consumers, whether they have a PR or not.</p>
+      <p class="hint">A local change is reviewed like a PR: committed and uncommitted work against the branch it started from. Run it again after fixing: each finding is marked NEW or STILL OPEN, and earlier findings not reported again are listed.</p>
       <p class="hint">About 25 min for 6 to 7 PRs.</p>
     </details>
     <span class="err" id="error"></span>
@@ -261,6 +295,7 @@
   <div class="panel">
     <h2>Report
       <div class="actions">
+        <button class="btn secondary small" id="copyfixes" hidden title="one prompt for Claude Code that fixes every reported finding">Copy fix prompt</button>
         <button class="btn secondary small" id="openmd" disabled>Copy report.md</button>
         <button class="btn small" id="postsel" disabled>Post 0 selected…</button>
       </div>
@@ -341,17 +376,71 @@ $("#text").addEventListener("input", () => {
   clearTimeout(parseTimer);
   parseTimer = setTimeout(previewParse, 250);
 });
+const isLocal = line => /^local:/i.test(line.trim());
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 async function previewParse() {
   const text = $("#text").value;
-  if (!text.trim()) { $("#parsed").textContent = "Paste PR links. All of them are reviewed together as one dependent set."; $("#go").disabled = true; return; }
+  if (!text.trim()) { $("#parsed").textContent = "Paste PR links or add a local change. Everything listed is reviewed together as one dependent set."; $("#previews").innerHTML = ""; $("#go").disabled = true; $("#go").textContent = "Review"; return; }
   const r = await fetch("/api/parse?text=" + encodeURIComponent(text));
   const groups = await r.json();
-  const n = groups.reduce((a, g) => a + g.prs.length, 0);
-  if (!n) { $("#parsed").textContent = "No PR links recognised yet."; $("#go").disabled = true; return; }
-  $("#parsed").innerHTML = `Parsed: <b>${n} PR${n > 1 ? "s" : ""}</b>, one group${groups[0].label ? " · " + esc(groups[0].label) : ""} · reviewed together in one context`;
-  $("#go").textContent = `Review ${n} PR${n > 1 ? "s" : ""}`;
+  const entries = groups.length ? groups[0].prs : [];
+  const locals = entries.filter(isLocal);
+  const nPr = entries.length - locals.length;
+  if (!entries.length) { $("#parsed").textContent = "No PR links or local changes recognised yet."; $("#previews").innerHTML = ""; $("#go").disabled = true; return; }
+  const what = [nPr ? plural(nPr, "PR") : "", locals.length ? plural(locals.length, "local change") : ""].filter(Boolean).join(" + ");
+  $("#parsed").innerHTML = `Parsed: <b>${what}</b>, one group${groups[0].label ? " · " + esc(groups[0].label) : ""} · reviewed together in one context`;
+  $("#go").textContent = `Review ${what}`;
   $("#go").disabled = !$("#codebaseInfo").dataset.ok;
+  previewLocals(locals);
 }
+
+// What each local: line would review, before any model run. Cached per line and codebase root.
+const localCache = new Map();
+let localSeq = 0;
+async function previewLocals(lines) {
+  const seq = ++localSeq;
+  const cb = $("#codebase").value.trim();
+  const rows = await Promise.all(lines.map(async line => {
+    const key = cb + "\n" + line;
+    if (!localCache.has(key)) {
+      localCache.set(key, fetch(`/api/local?ref=${encodeURIComponent(line)}&codebase=${encodeURIComponent(cb)}`)
+        .then(async r => ({ ok: r.ok, data: await r.json() })).catch(e => ({ ok: false, data: { error: String(e) } })));
+      setTimeout(() => localCache.delete(key), 15000);   // the working tree moves; refresh after a while
+    }
+    const { ok, data } = await localCache.get(key);
+    if (!ok) return `<li><b>${esc(line.replace(/^local:\s*/i, ""))}</b> · <span class="err">${esc(data.error)}</span></li>`;
+    const parts = [data.commits ? plural(data.commits, "commit") : "", data.uncommitted ? `${plural(data.uncommitted, "uncommitted file")}${data.untracked ? ` (${data.untracked} untracked)` : ""}` : ""].filter(Boolean).join(" + ");
+    return `<li><b>${esc(data.repo)}</b> (local) · ${esc(data.branch)} vs ${esc(data.base)}${data.base_fallback ? " (no base branch found)" : ""} · ${esc(data.scope)} · ${parts} · ${data.files} files +${data.added} −${data.removed}</li>`;
+  }));
+  if (seq !== localSeq) return;
+  $("#previews").innerHTML = rows.join("");
+  if (rows.some(r => r.includes('class="err"'))) $("#go").disabled = true;
+}
+
+// ---------- local change picker
+async function loadRepos() {
+  const cb = $("#codebase").value.trim();
+  let list = [];
+  try { list = await (await fetch("/api/repos?codebase=" + encodeURIComponent(cb))).json(); } catch (e) {}
+  const keep = $("#lRepo").value;
+  $("#lRepo").innerHTML = `<option value="">${list.length ? "repo…" : "no repos under the codebase root"}</option>` +
+    list.map(r => `<option value="${esc(r.dir)}">${esc(r.name)} · ${esc(r.branch)}</option>`).join("");
+  if (keep) $("#lRepo").value = keep;
+  $("#lAdd").disabled = !$("#lRepo").value;
+}
+$("#lRepo").addEventListener("change", () => { $("#lAdd").disabled = !$("#lRepo").value; });
+$("#lAdd").addEventListener("click", () => {
+  const dir = $("#lRepo").value; if (!dir) return;
+  const scope = $("#lScope").value, base = $("#lBase").value.trim();
+  const line = `local:${dir}${scope !== "all" ? ` scope=${scope}` : ""}${base ? ` base=${base}` : ""}`;
+  const ta = $("#text");
+  // One local change per repo: replace an earlier line for the same directory.
+  const lines = ta.value.split("\n").filter(l => !(isLocal(l) && l.trim().replace(/^local:\s*/i, "").split(/\s+/)[0] === dir));
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  lines.push(line);
+  ta.value = lines.join("\n") + "\n";
+  previewParse();
+});
 
 // ---------- codebase root
 let cbTimer;
@@ -363,6 +452,7 @@ async function checkCodebase() {
   $("#codebaseInfo").dataset.ok = c.exists ? "1" : "";
   try { localStorage.setItem("advreview.codebase", cb); } catch (e) {}
   previewParse();
+  loadRepos();
 }
 $("#codebase").addEventListener("input", () => { clearTimeout(cbTimer); cbTimer = setTimeout(checkCodebase, 300); });
 (async () => {
@@ -395,7 +485,7 @@ function subscribe() {
     if (ev.kind === "run_done") { es.close(); $("#go").disabled = false; field.setLive(false); return; }
     const g = run.groups[ev.group];
     if (ev.kind === "status") {
-      g.status = ev.status; if (ev.session) g.session = ev.session; if (ev.findings != null) g.findings = ev.findings;
+      g.status = ev.status; if (ev.session) g.session = ev.session; if (ev.label) g.label = ev.label; if (ev.findings != null) g.findings = ev.findings;
       renderTabs();
       if (ev.status === "done" || ev.status === "error") loadSession(ev.group);
       return;
@@ -474,6 +564,7 @@ function renderReport() {
   const s = sessions[active];
   const box = $("#report");
   $("#openmd").disabled = !s; $("#postsel").disabled = true; $("#postsel").textContent = "Post 0 selected…";
+  $("#copyfixes").hidden = !(s && s.fixes_md);
   if (!s) {
     const g = run && run.groups[active];
     box.innerHTML = `<div class="empty">${g && g.status === "error" ? "<span class='err'>" + esc(g.error) + "</span>" : "The report appears here when this group finishes."}</div>`;
@@ -492,15 +583,23 @@ function renderReport() {
   const proved = live.filter(f => f.proof).length;
   const counts = {};
   spec.requirements.forEach(q => counts[q.status] = (counts[q.status] || 0) + 1);
+  const anyPr = r.prs.some(p => !isLocalEntry(p));
+  const d = r.delta;
   box.innerHTML = `
     <div class="hint">codebase root: ${esc(r.codebase || "")}</div>
-    <div class="prs">${r.prs.map(p => `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.repo)}#${p.number}</a> ${esc(p.title)}`).join(" · ")}</div>
+    <div class="prs">${r.prs.map(p => isLocalEntry(p)
+      ? `<span class="localchip" title="${esc(p.local.path)}">${esc(p.repo)} (local · ${esc(p.local.branch)} · ${esc(p.local.scope)} vs ${esc(p.local.base_ref)})</span> ${esc(p.title)}`
+      : `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.repo)}#${p.number}</a> ${esc(p.title)}`).join(" · ")}</div>
     <div class="report-status ${live.length ? "review" : "pass"}">
       <strong>${live.length ? `${live.length} finding${live.length === 1 ? "" : "s"} need review` : "Pass · no findings survived verification"}</strong>
       <span class="report-count">${confirmed} confirmed</span><span class="report-count">${uncertain} uncertain</span>
       <span class="report-count">${unverified} unverified</span><span class="report-count">${dead.length} refuted</span>
       ${proved ? `<span class="report-count proven">${proven} proven regression${proven === 1 ? "" : "s"}</span><span class="report-count">${reproduced} reproduced</span><span class="report-count">${proved - proven - reproduced} not reproduced or not run</span>` : ""}
     </div>
+    ${d ? `<div class="section delta"><h3>Since the last review <span class="hint">${esc(d.previous)}</span></h3>
+      <span class="report-count">${d.new} new</span> <span class="report-count">${d.still_open} still open</span> <span class="report-count">${d.not_reported_again.length} not reported again</span>
+      ${d.not_reported_again.length ? `<p class="hint">Not reported again: fixed, or missed by this run. A model run is not exhaustive, so check before you rely on it.</p>
+      <ul>${d.not_reported_again.map(g => `<li>${esc(g.id)} ${esc(String(g.severity || "").toUpperCase())} ${esc(g.title)} <span class="loc">${esc(g.file)}:${g.line}</span></li>`).join("")}</ul>` : ""}</div>` : ""}
     <div class="section"><h3>Summary</h3><div class="summary">${esc(r.summary)}</div></div>
     ${r.cross_pr_notes && r.cross_pr_notes.trim() ? `<div class="section"><h3>Cross-PR contract check</h3><div class="summary">${esc(r.cross_pr_notes)}</div></div>` : ""}
     <div class="section"><h3>Spec compliance <span class="hint">${spec.found ? esc(spec.source) + " · " + Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") : "no spec found in PR bodies or diffs"}</span></h3>
@@ -514,10 +613,25 @@ function renderReport() {
       <ul class="notes">${notes.map(n => `<li><span class="pill note">${esc(n.kind.toUpperCase())}</span> <span class="loc">${esc(n.location)}</span><div>${esc(n.text)}</div></li>`).join("")}</ul></div>` : ""}
     ${r.lanes && (r.lanes.ran || []).length > 1 ? `<div class="hint">hunt lanes ${esc(r.lanes.ok.join(", "))} · ${r.lanes.raw_findings} raw candidates merged into ${r.findings.length}</div>` : ""}
     ${r.cost_usd != null ? `<div class="hint">model cost $${Number(r.cost_usd).toFixed(2)} over ${r.turns || 0} turns</div>` : ""}
-    <div class="section hint">Posting: tick findings, click <b>Post selected</b>. Each one is shown again with an editable comment and its own confirm before it goes to GitHub as an inline review comment on the reviewed commit.</div>`;
+    ${anyPr ? `<div class="section hint">Posting: tick findings, click <b>Post selected</b>. Each one is shown again with an editable comment and its own confirm before it goes to GitHub as an inline review comment on the reviewed commit.</div>` : ""}
+    ${r.prs.some(isLocalEntry) ? `<div class="section hint">Local changes have no PR, so their findings never post. Use <b>Copy fix prompt</b> on a finding, or at the top for all of them, and paste it into Claude Code in that repo.</div>` : ""}`;
   box.querySelectorAll("input.sel").forEach(cb => cb.onchange = updateSel);
+  box.querySelectorAll("button.fixone").forEach(b => b.onclick = async e => {
+    e.preventDefault();
+    const text = (s.fix_prompts || {})[b.dataset.id] || "";
+    await navigator.clipboard.writeText(text);
+    b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy fix prompt", 1500);
+  });
 }
 function verdict(f) { return f.verification ? f.verification.verdict : "unverified"; }
+// Mirrors isLocalEntry in src/parse.js and findingRef in src/report.js.
+function isLocalEntry(p) { return !!(p && (p.local || p.kind === "local")); }
+function findingRef(f) { return f.pr_number === 0 ? `${f.repo} (local)` : `${f.repo}#${f.pr_number}`; }
+function deltaFlag(f) {
+  if (f.delta?.status === "new") return '<span class="flag new" title="not in the last review of these changes">NEW</span>';
+  if (f.delta?.status === "still-open") return `<span class="flag open" title="the last review reported it as ${esc(f.delta.previous_id)}">STILL OPEN · was ${esc(f.delta.previous_id)}</span>`;
+  return "";
+}
 // Mirrors proofRank and proofFlag in src/report.js; the server has already sorted the findings with it.
 function proofRank(f) { return f.proof?.status !== "reproduced" ? 2 : f.proof.regression === true ? 0 : 1; }
 function proofFlag(f) {
@@ -541,18 +655,19 @@ function findingCard(f, open, i) {
   const v = f.verification;
   const tag = v ? `<span class="verdict ${v.verdict}">${v.verdict} ${v.confidence}%</span>` : `<span class="verdict unverified">unverified ${f.confidence}%</span>`;
   return `<details class="finding" style="--i:${Math.min(i, 12)}" ${open ? "open" : ""}>
-    <summary><input type="checkbox" class="sel" data-id="${esc(f.id)}" ${f.posted_url ? "disabled" : ""} aria-label="select ${esc(f.id)}">
+    <summary>${f.pr_number === 0 ? '<span class="flag local" title="on a local change: nothing to post, copy its fix prompt">LOCAL</span>' : `<input type="checkbox" class="sel" data-id="${esc(f.id)}" ${f.posted_url ? "disabled" : ""} aria-label="select ${esc(f.id)}">`}
       <span class="sev ${f.severity}">${f.severity.toUpperCase()}</span> ${tag}
       <b>${esc(f.id)} ${esc(f.title)}</b>
       ${f.cross_pr ? '<span class="flag">CROSS-PR</span>' : ""}${f.spec_gap ? '<span class="flag">SPEC-GAP</span>' : ""}${(f.affected_repos || []).map(r => `<span class="flag">AFFECTS ${esc(r)}</span>`).join("")}${(f.lanes || []).length > 1 ? `<span class="flag" title="found independently by: ${esc(f.lanes.join(", "))}">${f.lanes.length} LANES</span>` : ""}
-      ${proofFlag(f)}
+      ${proofFlag(f)}${deltaFlag(f)}
       ${f.posted_url ? `<a class="posted" href="${esc(f.posted_url)}" target="_blank" rel="noopener">posted</a>` : ""}
-      <span class="loc">${esc(f.repo)}#${f.pr_number} · ${esc(f.file)}:${f.line} · ${esc(f.category)}</span></summary>
+      <span class="loc">${esc(findingRef(f))} · ${esc(f.file)}:${f.line} · ${esc(f.category)}</span></summary>
     <div class="det">
       <p class="impact"><b>Why it matters</b> ${esc(f.problem)}</p>
       <p><b>Fails when</b> ${esc(f.failure_scenario)}</p>
       ${f.suggested_fix && f.suggested_fix.trim() ? `<p class="fix"><b>Fix</b> ${esc(f.suggested_fix)}</p>` : ""}
       ${proofBlock(f.proof)}
+      <div class="tools"><button class="btn secondary small fixone" data-id="${esc(f.id)}" title="a prompt for Claude Code that fixes this finding">Copy fix prompt</button></div>
       <details class="more"><summary>Evidence and verification</summary>
         <p><b>Evidence</b> ${esc(f.evidence)}</p>
         ${v && v.reasoning ? `<p><b>Verifier</b> ${esc(v.reasoning)}</p>` : ""}
@@ -565,6 +680,11 @@ function updateSel() {
   $("#postsel").textContent = `Post ${n} selected…`;
 }
 
+$("#copyfixes").addEventListener("click", async () => {
+  const s = sessions[active]; if (!s || !s.fixes_md) return;
+  await navigator.clipboard.writeText(s.fixes_md);
+  $("#copyfixes").textContent = "Copied"; setTimeout(() => $("#copyfixes").textContent = "Copy fix prompt", 1500);
+});
 $("#openmd").addEventListener("click", async () => {
   const s = sessions[active]; if (!s) return;
   await navigator.clipboard.writeText(s.report_md);
@@ -590,7 +710,7 @@ $("#postsel").addEventListener("click", async () => {
   for (let i = 0; i < queue.length; i++) {
     const f = queue[i];
     $("#dlgTitle").textContent = `${f.id} ${f.severity.toUpperCase()} · ${f.title}`;
-    $("#dlgLoc").textContent = `${f.repo}#${f.pr_number} · ${f.file}:${f.line} · inline comment on the reviewed commit`;
+    $("#dlgLoc").textContent = `${findingRef(f)} · ${f.file}:${f.line} · inline comment on the reviewed commit`;
     $("#dlgBody").value = commentBody(f);
     $("#dlgProgress").textContent = `${i + 1} of ${queue.length}`;
     const choice = await new Promise(res => {

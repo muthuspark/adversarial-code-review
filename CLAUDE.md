@@ -1,13 +1,13 @@
 # advreview
 
-Adversarial PR review tool driven by the local `claude` CLI. A Node.js
+Adversarial review tool for PRs and local changes (before a PR exists), driven by the local `claude` CLI. A Node.js
 package (ESM, Node 18.17+) with zero npm dependencies; the only external
 tools are `gh`, `git`, and `claude`.
 
 - `bin/advreview.js`: CLI entry (`review`, `post`, `serve`).
 - `src/review.js`: the review flow. Checkout, context, hunt pass, verify pass, session files.
 - `src/claude.js`: the single place that spawns `claude -p`. `src/gh.js`: the single place that calls `gh`.
-- `src/checkout.js`, `src/parse.js`, `src/schemas.js`, `src/emitter.js`, `src/report.js`, `src/post.js`, `src/lanes.js` (hunt lane focus texts and the pure merge): one concern each, see README "Layout".
+- `src/checkout.js`, `src/parse.js`, `src/schemas.js`, `src/emitter.js`, `src/report.js`, `src/post.js`, `src/lanes.js` (hunt lane focus texts and the pure merge), `src/local.js` (local changes: snapshot commit, base, preview), `src/delta.js` (pure re-review comparison), `src/prove.js` (opt-in prove pass): one concern each, see ARCHITECTURE.md §6.
 - `src/server.js`: web UI backend. Node `http` only, SSE trace stream.
 - `ui/index.html`: the web UI page (single file, no build step). `ui/mockup.html` is the approved static mockup.
 - `test/`: `node --test` unit tests. Run `npm test` before reporting done.

@@ -1,9 +1,14 @@
 # advreview
 
-Adversarial review of a set of dependent GitHub pull requests, driven by the
-`claude` CLI already logged in on your machine. It assumes the PRs are broken
-and looks for proof: regressions, contract breaks between repos, spec gaps,
-and consumers in other projects that the PRs never touched.
+Adversarial review of a set of dependent GitHub pull requests, or of your own
+local changes before any PR exists, driven by the `claude` CLI already logged
+in on your machine. It assumes the changes are broken and looks for proof:
+regressions, contract breaks between repos, spec gaps, and consumers in other
+projects that the changes never touched.
+
+```sh
+cd ~/workspace/git/api && advreview review     # review your branch and uncommitted work, before the PR
+```
 
 ![advreview web UI: PR input on the left, report in the middle, trace on the right](docs/ui.png)
 
@@ -15,6 +20,11 @@ and consumers in other projects that the PRs never touched.
   runs that test itself at the PR head and at the commit the PR branched from.
   Fails at head and passes at base: a **PROVEN REGRESSION**, ranked first, with
   the failing test and its output ready to post.
+- **Review before the PR.** Run it in a repo with no arguments, or add a
+  local change in the UI. It reviews committed, staged, unstaged and untracked
+  work against the branch it started from. Run it again after fixing: each
+  finding is marked NEW or STILL OPEN, and earlier ones not reported again are
+  listed. Every finding comes with a fix prompt for Claude Code.
 - **Human posts.** Nothing reaches GitHub until you confirm each comment.
 
 ## Requirements
@@ -56,14 +66,17 @@ ADVREVIEW_CODEBASE=/path/to/repos npm start
 
 ## Using the UI
 
-The page has three panes: **PR input** on the left, **Report** in the middle,
+The page has three panes: **Review input** on the left, **Report** in the middle,
 **Trace** on the right.
 
 1. **Codebase root.** The parent directory of every platform repo. The field
    validates live and shows how many repos it holds. The browser remembers
    it.
-2. **Paste PR links**, one per line. See [PRs](#prs) below for what is
-   accepted and how the set is treated.
+2. **Paste PR links**, one per line, and/or **add a local change**: pick a
+   repo under the codebase root, a scope and an optional base, click **Add**.
+   A preview under the text area shows what each local change covers (branch,
+   base, commits, uncommitted files, line counts) before anything runs. See
+   [PRs](#prs) and [Local changes](#local-changes-review-before-the-pr).
 3. **Prove findings** (optional, off by default). See
    [Proving findings](#proving-findings). It runs PR code on your machine.
 4. **Review.** The Trace pane streams the run: checkouts, every file read,
@@ -77,13 +90,73 @@ The page has three panes: **PR input** on the left, **Report** in the middle,
    a pre-existing defect, a change that reaches paths the PR body does not
    mention). Notes are never posted. The total model cost closes the report.
    **Copy report.md** copies it as plain text.
-6. **Post.** Tick findings, click **Post selected**. Each one opens in a
+6. **Fix or post.** **Copy fix prompt** (on each finding, or at the top for
+   all of them) gives a prompt to paste into Claude Code in your repo. For
+   PRs, tick findings and click **Post selected**. Each one opens in a
    dialog with the editable comment and its own Post / Skip / Stop. Posted
    findings show a link to the GitHub comment.
 7. **History** (top right) reopens any past session with its trace and
    report.
 
 A run keeps going if you close the page. Reopen it from History when done.
+
+## Local changes: review before the PR
+
+The cheapest time to catch a regression is before anyone else sees it.
+
+```sh
+advreview review                                  # the repo you are in, scope all, base auto
+advreview review ~/workspace/git/api --base origin/develop
+advreview review . --scope staged                 # just what `git commit` would take
+advreview review local:api acme/web#42            # your local api work together with the open web PR it depends on
+```
+
+In pasted text and in the UI, a local change is a line
+`local:<dir or repo name> [scope=S] [base=REF]`. A bare repo name is looked up
+under the codebase root.
+
+| Scope | Reviews, against the base |
+|---|---|
+| `all` (default) | committed, staged, unstaged and untracked (not ignored) files |
+| `tracked` | as `all`, without untracked files |
+| `staged` | committed and staged changes |
+| `committed` | commits only |
+
+The base is the merge base of `HEAD` and `--base`, or of the first of
+`origin/HEAD`, `origin/main`, `origin/master`, `origin/develop`, `main`,
+`master`, `develop` that exists. When none exists, only uncommitted work is
+reviewed, and the trace says so. A repo with nothing to review stops before any
+model run.
+
+Your repo is not changed. advreview builds a snapshot commit with a throwaway
+index file, reviews a worktree of that snapshot, and removes the worktree at
+the end. Your index, working tree, branch and refs stay as they were, and you
+can keep editing while the review runs.
+
+Every review (local or PR) is compared with the last review of the same
+changes: each finding is marked **NEW** or **STILL OPEN**, and earlier findings
+not reported again are listed. Not reported again means fixed, or missed by
+this run: check before you rely on it. `--since <session>` picks the session to
+compare with, `--no-compare` turns it off.
+
+Findings on a local change are never posted (there is no PR). The session
+writes `fixes.md`, one prompt for Claude Code covering every finding:
+
+```sh
+claude "$(cat reviews/<session>/fixes.md)"
+```
+
+As a git pre-push hook (`--fail-on` exits 2 when a finding at or above that
+severity survives):
+
+```sh
+#!/bin/sh
+# .git/hooks/pre-push: block the push on a high or critical finding
+exec advreview review --scope committed --fail-on high
+```
+
+A review takes minutes and costs model usage, so a hook suits a branch you are
+about to open a PR for, not every push.
 
 ## PRs
 
@@ -182,7 +255,9 @@ posted until you click Post in the per-finding dialog.
 | Symptom | Cause and fix |
 |---|---|
 | `no logged-in gh account can see owner/repo` | None of your `gh` logins can read it. `gh auth login` with the right account, or set `ADVREVIEW_GH_USER`. |
-| Review button stays disabled | No PR links recognised, or the codebase root does not exist. The field shows the repo count when the path is right. |
+| Review button stays disabled | No PR links or local changes recognised, the codebase root does not exist, or a local change preview shows an error. The field shows the repo count when the path is right. |
+| `nothing to review in <repo>` | The chosen scope matches the base. Pick a wider scope, or pass `--base` to compare with another branch. |
+| `no base branch found` in the trace | The repo has none of `origin/HEAD`, `origin/main`, `main`, ... so only uncommitted work was reviewed. Pass `--base`. |
 | `claude hunt failed` with usage-limit text | Your Claude quota ran out mid-run. Wait for the reset and rerun. |
 | Verify pass shows `UNCERTAIN · verify pass failed` | That one verify run failed (often quota). The finding is kept unverified. |
 | Trace shows `turn cap N reached without a result, asking it to wrap up` | The reviewer spent every turn reading. It is resumed once and told to answer from what it has. Raise `--max-turns` for very large groups. |

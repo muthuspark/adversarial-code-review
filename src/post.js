@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { gh, ghEnv } from "./gh.js";
 import { findingComment, verdictOf } from "./report.js";
 import { loadSession } from "./review.js";
-import { prForFinding } from "./parse.js";
+import { prForFinding, isLocalEntry } from "./parse.js";
 
 export { prForFinding };
 
@@ -45,6 +45,7 @@ export function postFinding(sessionName, findingId, body) {
   if (!f) throw new Error(`no finding ${findingId}`);
   const p = prForFinding(r.prs, f);
   if (!p) throw new Error(`no PR for finding ${findingId}`);
+  if (isLocalEntry(p)) throw new Error(`${findingId} is on a local change, which has no PR to comment on; use its fix prompt instead`);
   return postCommentApi(p, f, body);
 }
 
@@ -60,7 +61,11 @@ function editText(text) {
 export async function postInteractive(sessionDir) {
   const name = path.basename(path.resolve(sessionDir));
   const r = loadSession(name).findings;
-  const live = r.findings.filter((f) => verdictOf(f) !== "REFUTED");
+  const all = r.findings.filter((f) => verdictOf(f) !== "REFUTED");
+  const live = all.filter((f) => !isLocalEntry(prForFinding(r.prs, f)));
+  if (all.length > live.length) {
+    console.log(`${all.length - live.length} finding(s) are on local changes, which have no PR; they are not posted. Fix prompt: ${path.join(path.resolve(sessionDir), "fixes.md")}`);
+  }
   if (!live.length) { console.log("No findings to post."); return; }
   console.log(`${live.length} finding(s). For each: y=post  n=skip  e=edit body  q=quit\n`);
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });

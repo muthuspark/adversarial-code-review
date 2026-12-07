@@ -1,3 +1,21 @@
+07.12.2026 - 1.5.0
+------------------
+New Features:
+- Review local changes before any PR exists: run `advreview review` with no arguments inside a repo, pass a repo directory, or add a `local:<dir or repo name>` line.
+- Choose what to review with --scope (all, tracked, staged, committed) and what to compare with via --base; by default the base is the branch you started from (origin/HEAD, origin/main, main, ...).
+- Local changes mix with PRs in one group, so unpushed work can be reviewed together with the open PRs it depends on.
+- Your repo is never touched: the reviewer reads a snapshot commit built with a throwaway index, and you can keep editing while it runs.
+- Every review is compared with the last review of the same changes: findings are flagged NEW or STILL OPEN, and earlier findings not reported again are listed.
+- New flags --since SESSION to pick the review to compare with, and --no-compare to turn it off.
+- Sessions with a local change write fixes.md, one prompt for Claude Code that fixes every finding; the web UI has Copy fix prompt buttons per finding and for all of them.
+- New flag --fail-on critical|high|medium exits with status 2 when such a finding survives, for a pre-push hook or a CI step.
+- The web UI has a local-change picker (repo, scope, base) with a live preview of the branch, base, commits, uncommitted files and line counts before you start.
+Fixed Bugs:
+- Two reviews started in the same second no longer share a session directory.
+Other Changes:
+- Findings on a local change are never posted to GitHub; `advreview post` skips them and points to fixes.md.
+- A finding whose PR number does not match lands on the only change of its repo in the group.
+
 07.12.2026 - 1.4.0
 ------------------
 New Features:

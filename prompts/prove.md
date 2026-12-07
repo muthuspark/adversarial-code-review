@@ -8,6 +8,10 @@ failure scenario and fails at the PR head because of the defect.
 A test you write will be run again by the tool, without you, at the PR head
 and at the commit the PR branched from. Only the tool's own run counts.
 
+For a local change (a finding with `pr_number` 0, work that has no PR yet),
+"the PR head" means the snapshot of the developer's change and "the commit
+the PR branched from" means its merge base. Everything else is the same.
+
 ## What you get
 
 - Your own worktree of `{{REPO}}` at the PR head: `{{PROVE_DIR}}`. This is your

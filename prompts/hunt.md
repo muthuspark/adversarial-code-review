@@ -21,6 +21,19 @@ would make a senior engineer block the merge.
   repos are dependent projects at the developer's current checkout. They are
   where a PR breaks something it never touched.
 
+## Local changes
+
+A change in the group may be a local change instead of a PR: work on the
+developer's machine that has no PR yet. The context file marks it "Local
+change" and gives it `pr_number` 0. Its worktree is a snapshot of the
+change, including uncommitted files when the scope says so; its diff is
+against the commit it branched from; its commit messages take the place of
+the PR body and are claims in the same way. Review it exactly as you would
+a PR, with the same bar. Use `pr_number` 0 for every finding on it, and
+write "commit message" as the location of a note about one. The
+developer's own repository directory is listed for reference; read code
+from the worktree, which holds exactly the change under review.
+
 ## What counts as evidence
 
 - Code and tests in the checkouts, git history, and the diff files are evidence.

@@ -3,11 +3,12 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { parseGroups } from "./parse.js";
+import { parseGroups, parseLocal } from "./parse.js";
 import { DEFAULT_CODEBASE, expand, listRepos } from "./checkout.js";
 import { reviewGroup, loadSession, listSessions, ROOT } from "./review.js";
 import { postFinding } from "./post.js";
 import { verdictOf } from "./report.js";
+import { previewLocal, currentBranch } from "./local.js";
 
 const UI = path.join(ROOT, "ui", "index.html");
 const RUNS = new Map();   // id -> {id, codebase, prove, groups, events, waiters}
@@ -52,13 +53,14 @@ async function runReview(run) {
       g.session = path.basename(sessionDir);
       const data = JSON.parse(fs.readFileSync(path.join(sessionDir, "findings.json"), "utf8"));
       g.findings = data.findings.filter((f) => verdictOf(f) !== "REFUTED").length;
+      if (!g.label && data.label) g.label = data.label;   // a local change names itself after its repo and branch
       g.status = "done";
     } catch (e) {
       g.status = "error";
       g.error = String(e.message || e);
       push(run, { ts: now(), group: gi, kind: "error", phase: "done", msg: g.error });
     }
-    push(run, { ts: now(), group: gi, kind: "status", status: g.status, session: g.session, findings: g.findings });
+    push(run, { ts: now(), group: gi, kind: "status", status: g.status, session: g.session, findings: g.findings, label: g.label });
   }
   push(run, { ts: now(), group: -1, kind: "run_done" });
 }
@@ -113,6 +115,16 @@ export function createServer() {
           return json(res, 200, { codebase: cb, exists, repos: exists ? listRepos(cb).length : 0 });
         }
         if (u.pathname === "/api/parse") return json(res, 200, parseGroups(q.get("text") || ""));
+        if (u.pathname === "/api/repos") {
+          // Repos under the codebase root, for the local-change picker. Branch only: dirty state is per repo, on demand.
+          const cb = expand(q.get("codebase") || DEFAULT_CODEBASE);
+          return json(res, 200, listRepos(cb).map((r) => ({ name: r.name, dir: r.dir, slug: r.slug, branch: currentBranch(r.dir) })));
+        }
+        if (u.pathname === "/api/local") {
+          // What a local: line would review. Reads git only; the developer's checkout is not changed.
+          const ref = parseLocal(q.get("ref") || "");
+          return json(res, 200, previewLocal(ref, expand(q.get("codebase") || DEFAULT_CODEBASE)));
+        }
         if (u.pathname === "/api/run") {
           const run = RUNS.get(q.get("id"));
           return run ? json(res, 200, publicRun(run)) : json(res, 404, { error: "no such run" });
@@ -140,7 +152,7 @@ export function createServer() {
       json(res, 405, { error: "method not allowed" });
     } catch (e) {
       if (res.headersSent) { res.end(); return; }
-      json(res, /no findings.json|bad session|no such/.test(e.message) ? 404 : 400, { error: String(e.message || e) });
+      json(res, /no findings.json|bad session|no such|no directory/.test(e.message) ? 404 : 400, { error: String(e.message || e) });
     }
   });
 }

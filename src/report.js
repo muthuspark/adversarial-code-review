@@ -40,6 +40,35 @@ export function sortKey(a, b) {
     || (b.confidence - a.confidence);
 }
 
+/** How a group entry is named in reports and lists: `repo#N` for a PR, `repo (local)` for a local change. */
+export function changeLabel(p) {
+  return p?.local || p?.kind === "local" ? `${p.repo} (local)` : `${p.repo}#${p.number}`;
+}
+
+/** Where a finding lives, as one string: `repo#N` or `repo (local)` for a finding on a local change (pr_number 0). */
+export function findingRef(f) {
+  return f.pr_number === 0 ? `${f.repo} (local)` : `${f.repo}#${f.pr_number}`;
+}
+
+/** The report flag for a re-review delta, or "". */
+export function deltaFlag(f) {
+  if (f.delta?.status === "new") return "NEW";
+  if (f.delta?.status === "still-open") return `STILL OPEN (was ${f.delta.previous_id})`;
+  return "";
+}
+
+/**
+ * Live findings at or above a severity, for --fail-on. "none" never fails.
+ * @param {object} r  findings.json
+ * @param {"critical"|"high"|"medium"|"none"} threshold
+ */
+export function failingFindings(r, threshold) {
+  if (!threshold || threshold === "none") return [];
+  const max = SEV_RANK[threshold];
+  if (max === undefined) throw new Error(`--fail-on must be critical, high, medium or none, got "${threshold}"`);
+  return (r.findings ?? []).filter((f) => verdictOf(f) !== "REFUTED" && SEV_RANK[f.severity] <= max);
+}
+
 export function wrap(s, indent = 0, width = 100) {
   const pad = " ".repeat(indent);
   const out = [];
@@ -60,7 +89,12 @@ export function renderReport(r, color) {
   const sevColor = { critical: "1;31", high: "31", medium: "33" };
   const out = [];
   out.push(c("1", "# Adversarial review" + (r.label ? `: ${r.label}` : "")));
-  for (const p of r.prs) out.push(`- ${p.owner}/${p.repo}#${p.number}  ${p.title}  (${p.url})`);
+  for (const p of r.prs) {
+    if (p.local) {
+      const l = p.local;
+      out.push(`- ${p.owner}/${p.repo} (local)  ${p.title}  (${l.path} · ${l.branch} · scope ${l.scope} · vs ${l.base_ref} @ ${String(l.base_sha).slice(0, 10)})`);
+    } else out.push(`- ${p.owner}/${p.repo}#${p.number}  ${p.title}  (${p.url})`);
+  }
   out.push("", c("1", "## Summary"), "", wrap(r.summary), "");
   if (r.cross_pr_notes?.trim()) out.push(c("1", "## Cross-PR contract check"), "", wrap(r.cross_pr_notes), "");
 
@@ -90,6 +124,16 @@ export function renderReport(r, color) {
   let counts = `${confirmed} confirmed · ${uncertain} uncertain · ${unverified} unverified · ${dead.length} refuted`;
   if (proved) counts += ` · proofs: ${proven} proven regression${proven === 1 ? "" : "s"}, ${reproduced} reproduced, ${proved - proven - reproduced} not reproduced or not run`;
   out.push(counts, "");
+  if (r.delta) {
+    const d = r.delta;
+    out.push(c("1", `## Since the last review (${d.previous})`), "");
+    out.push(`${d.new} new · ${d.still_open} still open · ${d.not_reported_again.length} not reported again`);
+    if (d.not_reported_again.length) {
+      out.push(c("90", "Not reported again (fixed, or missed by this run; a model run is not exhaustive, so check before you rely on it):"));
+      for (const g of d.not_reported_again) out.push(c("32", `  - ${g.id} ${String(g.severity || "").toUpperCase()} ${g.title}  (${g.file}:${g.line})`));
+    }
+    out.push("");
+  }
   out.push(c("1", `## Findings (${live.length} reported, ${dead.length} refuted on verify)`), "");
   if (!live.length) out.push("No finding survived verification.");
   for (const f of live) {
@@ -101,10 +145,11 @@ export function renderReport(r, color) {
     for (const repo of f.affected_repos ?? []) flags.push(`AFFECTS ${repo}`);
     if (laneCount(f) > 1) flags.push(`${laneCount(f)} LANES`);
     if (proofFlag(f)) flags.push(proofFlag(f));
+    if (deltaFlag(f)) flags.push(deltaFlag(f));
     let head = `${c(sevColor[f.severity], f.severity.toUpperCase())} · ${f.category} · ${f.title}  ${tag}`;
     if (flags.length) head += "  " + c("35", flags.join(" "));
     out.push(head);
-    out.push(`  ${f.id} · ${f.repo}#${f.pr_number} · ${f.file}:${f.line}`);
+    out.push(`  ${f.id} · ${findingRef(f)} · ${f.file}:${f.line}`);
     out.push(wrap(`Why it matters: ${f.problem}`, 2));
     out.push(wrap(`Fails when: ${f.failure_scenario}`, 2));
     if (f.suggested_fix?.trim()) out.push(wrap(`Fix: ${f.suggested_fix}`, 2));
@@ -196,4 +241,50 @@ export function findingComment(f) {
   const proof = proofComment(f.proof);
   if (proof) parts.push("", proof);
   return parts.join("\n");
+}
+
+/**
+ * A prompt that asks a coding agent to fix one finding in the developer's own checkout. Built from the
+ * finding, never from free text the model wrote elsewhere.
+ * @param {object} f  finding
+ * @param {object} [r]  findings.json, for the repo path of a local change
+ */
+export function fixPrompt(f, r) {
+  const entry = (r?.prs ?? []).find((p) => p.repo === String(f.repo || "").split("/").pop() && (p.number === f.pr_number || p.local));
+  const where = entry?.local ? `in \`${entry.local.path}\`` : `in ${f.repo}`;
+  const lines = [
+    `### ${f.id} ${String(f.severity).toUpperCase()}: ${f.title}`, "",
+    `File: \`${f.file}:${f.line}\` ${where}`, "",
+    `Problem: ${f.problem}`, "",
+    `Fails when: ${f.failure_scenario}`, "",
+    `Evidence: ${f.evidence}`,
+  ];
+  if (f.suggested_fix?.trim()) lines.push("", `Suggested fix: ${f.suggested_fix}`);
+  if (f.verification?.reasoning && f.verification.verdict !== "CONFIRMED") lines.push("", `Reviewer's doubt: ${f.verification.reasoning}`);
+  if (f.proof?.status === "reproduced" && f.proof.test_code) {
+    const fence = fenceFor(f.proof.test_code);
+    lines.push("", `A failing test already reproduces it (\`${f.proof.test_file}\`, run with \`${f.proof.command}\`). Add it to the repo and make it pass:`, "",
+      fence, f.proof.test_code.trimEnd(), fence);
+  }
+  return lines.join("\n");
+}
+
+/** fixes.md: one prompt for a coding agent covering every live finding, strongest first. "" when there is none. */
+export function renderFixes(r) {
+  const live = (r.findings ?? []).filter((f) => verdictOf(f) !== "REFUTED");
+  if (!live.length) return "";
+  const locals = (r.prs ?? []).filter((p) => p.local);
+  const where = locals.map((p) => `\`${p.local.path}\` (branch \`${p.local.branch}\`)`).join(", ");
+  const head = [
+    "# Fix the findings of an adversarial review", "",
+    `An adversarial review${where ? ` of the uncommitted and unpushed work in ${where}` : ""} found the defects below.`,
+    "Each one was checked by a second, independent pass that tried to refute it. They can still be wrong.", "",
+    "For each finding, in order:", "",
+    "1. Read the cited code and confirm the failure scenario. If you can show it cannot happen, say why and skip it.",
+    "2. Write a test that fails because of the defect, unless one is given below.",
+    "3. Make the smallest change that fixes it and makes the test pass. Do not refactor or fix anything else.",
+    "4. Run the tests of the files you touched.", "",
+    "End with one line per finding: fixed, skipped (and why), or blocked (and on what).", "",
+  ];
+  return head.join("\n") + live.map((f) => fixPrompt(f, r)).join("\n\n") + "\n";
 }

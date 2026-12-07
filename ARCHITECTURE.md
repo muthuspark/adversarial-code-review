@@ -1,8 +1,14 @@
 # advreview architecture
 
-A local tool that reviews a group of GitHub pull requests adversarially. It
-uses the `claude` CLI already logged in on the machine, so there is no API key
-to manage. It never posts to GitHub on its own.
+A local tool that reviews a group of GitHub pull requests, local changes that
+have no PR yet, or a mix of both, adversarially. It uses the `claude` CLI
+already logged in on the machine, so there is no API key to manage. It never
+posts to GitHub on its own.
+
+A local change is turned into the two commits a PR has: a head (a snapshot
+commit of the chosen scope of the working tree) and a base (the merge base
+with the base branch). From then on every step treats it as a PR with number
+0.
 
 ## 1. Components
 
@@ -11,20 +17,22 @@ reads.
 
 ```mermaid
 flowchart LR
-    U([Reviewer\nhuman]) -->|PR URLs, pasted text| CLI
+    U([Reviewer\nhuman]) -->|PR URLs, local: lines,\nrepo dirs, pasted text| CLI
     U -->|browser| WEB
 
-    subgraph src/server.js + ui/index.html
+    subgraph web["src/server.js + ui/index.html"]
         WEB[Web UI\nSSE trace, report, post dialog]
     end
-    WEB -->|reviewGroup(sink)| CO
+    WEB -->|"reviewGroup(sink)"| CO
     WEB -->|postCommentApi| PO
 
-    subgraph src/*.js (core)
+    subgraph core["src/*.js (core)"]
         CLI[CLI\nreview / post]
         EM[Emitter\ntrace.jsonl + sink]
         GP[Group parser]
         CO[Checkout manager]
+        LC[Local change resolver\nsrc/local.js\nsnapshot commit via a\nthrowaway index, merge base]
+        DL[Re-review delta\nsrc/delta.js, pure\nNEW / STILL OPEN]
         DS[Diff stats\ncounts, tests touched]
         HP[Hunt lanes\ncontracts · behavior ·\nstate · tests-spec\nin parallel]
         MG[Lane merge\nsrc/lanes.js, pure]
@@ -32,7 +40,8 @@ flowchart LR
         PV[Prove pass, opt-in\nsrc/prove.js\nmodel writes a test,\ntool re-runs it at head and base]
         RP[Report renderer]
         PO[Poster\ninteractive y/n/e/q]
-        CLI --> GP --> CO --> DS --> HP --> MG --> VP --> PV --> RP
+        CLI --> GP --> CO --> DS --> HP --> MG --> VP --> PV --> DL --> RP
+        GP --> LC --> CO
         CLI --> PO
     end
 
@@ -51,6 +60,10 @@ flowchart LR
 
     CO --> GH
     CO --> GIT
+    LC -->|add -A into GIT_INDEX_FILE, write-tree,\ncommit-tree, merge-base, diff| GIT
+    GIT --> DEV[(developer repo\nany path, or under the codebase root\nindex, tree, refs untouched)]
+    DL -->|reads earlier findings.json| SS
+    RP -->|fixes.md, local changes only| SS
     GIT --> LR
     GIT --> CC
     CO -->|context.md, *.diff, ws/ worktrees| SS
@@ -95,7 +108,12 @@ Key boundaries:
 - `claude -p` runs with `--setting-sources project`, so the reviewer's own
   user-level hooks and prompts do not leak into the review.
 - The poster is a separate subcommand. It reads a saved session and asks
-  before every comment.
+  before every comment. It never posts a finding on a local change: there is
+  no PR to post to. Those findings get a fix prompt instead (`fixes.md`).
+- The local change resolver writes nothing the developer can see. `git add`
+  runs against a copy of the index (`GIT_INDEX_FILE`), `git commit-tree`
+  writes an unreferenced commit object, and the review worktree is a detached
+  worktree of that commit, removed at the end like a PR worktree.
 - The web server never runs its own review logic. It calls `reviewGroup`
   with a sink and `postCommentApi`, the same functions the CLI uses.
 
@@ -111,8 +129,23 @@ sequenceDiagram
     participant G as git
     participant C as claude -p
 
-    H->>A: review --input prs.txt
-    A->>A: parse links into one group (first text line = label)
+    H->>A: review --input prs.txt (or review with no args, a repo dir, local:<dir>)
+    A->>A: parse links and local: lines into one group (first text line = label)
+
+    loop each local change (before the session dir exists)
+        A->>G: rev-parse --show-toplevel, symbolic-ref (branch), remote get-url origin
+        A->>G: copy index to a temp file, add -A or -u with GIT_INDEX_FILE, write-tree
+        A->>G: commit-tree (snapshot) unless the tree equals HEAD's
+        A->>G: merge-base HEAD <base: --base, origin/HEAD, origin/main, ...>
+        A->>G: diff base snapshot, log base..HEAD (commit messages = claims)
+        note over A: empty diff: stop with "nothing to review", no session created
+    end
+    A->>A: label defaults to "<repo> <branch>" when every change is local
+
+    loop each local change
+        A->>G: worktree add --detach ws/<repo> <snapshot>
+        A->>A: write <owner>__<repo>__local.diff, diffStats
+    end
 
     loop each PR in group
         A->>GH: pr view --json (meta, body, head SHA, files)
@@ -172,12 +205,14 @@ sequenceDiagram
         end
     end
 
-    A->>A: sort, save findings.json (findings, notes, cost) + report.md, remove worktrees
-    A-->>H: terminal report
+    A->>A: find the newest earlier session with the same change set (or --since)
+    A->>A: compareFindings: mark each live finding NEW or STILL OPEN, list earlier findings not reported again
+    A->>A: sort, save findings.json (findings, notes, cost, delta) + report.md (+ fixes.md for local changes), remove worktrees
+    A-->>H: terminal report, then exit 2 when --fail-on SEV is set and a live finding is at or above SEV
 
     opt later, after reading
         H->>A: post reviews/<session>
-        loop each surviving finding
+        loop each surviving finding on a PR (local-change findings are skipped, fixes.md named)
             A-->>H: show comment, ask y/n/e/q
             H->>A: y
             A->>GH: api pulls/N/comments (inline at file:line)
@@ -226,6 +261,10 @@ stateDiagram-v2
     CouldNotRun --> Reported: keeps its verify verdict
     Refuted --> Footer: listed under "Refuted", not posted
 
+    Reported --> New: an earlier review of the same changes\ndid not report it
+    Reported --> StillOpen: an earlier review reported\nthe same defect
+    Reported --> FixPrompt: finding on a local change\n(never posted)
+    FixPrompt --> [*]
     Reported --> Posted: human answers y in post
     Reported --> Skipped: human answers n
     Posted --> [*]
@@ -257,6 +296,15 @@ re-runs. A claimed failure whose command passes at the PR head becomes
 discarded by `git checkout --force` before the re-run, so a prover cannot
 make a test fail by editing the code under test.
 
+The re-review delta is a label, not a filter: a NEW or STILL OPEN finding is
+reported exactly as it would be without it. `compareFindings` uses
+`sameDefect` from the lane merge (same repo, PR number, file, and either
+within 3 lines or sharing half the title words) against the earlier session's
+live findings, each earlier finding matched at most once. Earlier live
+findings with no match are listed as "not reported again", which means fixed
+or missed by this run; the report says both. Refuted findings take no part on
+either side. `sortKey` ignores the delta.
+
 Severity can change on `Confirmed`: the verifier may correct the hunt pass's
 severity and rewrite the failure scenario with a more precise one.
 
@@ -285,6 +333,7 @@ flowchart TD
     L -->|blank| L
     L -->|PR URL or owner/repo#N| ADD[strip /changes, ?query
 append to PR list] --> L
+    L -->|local:dir or repo name\nscope= base=| LOC[append local line\nparseLocal checks options] --> L
     L -->|other text, no label yet| SET[label = this line] --> L
     L -->|other text, label set| L
     L -->|end of input| F{any PRs?}
@@ -293,8 +342,18 @@ one session, one hunt context])
     F -->|no| E([error: no PRs])
 ```
 
+The CLI adds two inputs before parsing: a positional that is an existing
+directory becomes `local:<absolute dir>`, and `review` with no PR, directory,
+or `--input` becomes `local:<cwd>` when the current directory is in a git
+repo. `--scope` and `--base` apply to every local line that does not set its
+own. `parseRef` turns each entry into `{kind: "pr", owner, repo, number}` or
+`{kind: "local", path, scope, base}`; a bare name with no slash is resolved
+under the codebase root by `resolveRepoDir`. One local change per repository.
+
 The session directory is named `reviews/<timestamp>-<label-slug>/`, or
-`reviews/<timestamp>/` without a label.
+`reviews/<timestamp>/` without a label, with `-2`, `-3`, ... appended when
+that directory already exists. A group of local changes only, without a label,
+is labeled `<repo> <branch>`.
 
 ## 5. Data shapes
 
@@ -348,6 +407,18 @@ classDiagram
         lanes: string[]  hunt lanes that found it, added by mergeHunts
         verification: Verification
         proof: Proof  only with the prove flag
+        delta: FindingDelta  only when an earlier review was compared
+    }
+    class FindingDelta {
+        status: new | still-open
+        previous_id: string  the earlier finding, still-open only
+    }
+    class Delta {
+        previous: string  earlier session directory name
+        previous_created: string
+        new: int
+        still_open: int
+        not_reported_again: GoneFinding[]  id, title, severity, repo, file, line
     }
     class ProveClaim {
         status: reproduced | not-reproduced | could-not-run
@@ -392,6 +463,7 @@ classDiagram
         notes: Note[]
         cost_usd: number  all model runs
         turns: int  all model runs
+        delta: Delta  only when an earlier review was compared
     }
     class LaneRun {
         ran: string[]  lanes started
@@ -399,8 +471,23 @@ classDiagram
         raw_findings: int  findings before the merge
     }
     class PrRef {
-        owner, repo, number
-        url, title, head_sha
+        owner, repo, number  0 for a local change
+        url, title, head_sha  url empty, head_sha the snapshot, for a local change
+        kind: "local"  local changes only
+        local: LocalMeta  local changes only
+    }
+    class LocalMeta {
+        path: string  the repo's top-level directory
+        branch: string
+        scope: all | tracked | staged | committed
+        base_ref: string  the ref the base came from, HEAD when none was found
+        base_sha: string  merge base
+        base_fallback: bool  no base branch found
+        head_commit: string  HEAD when reviewed
+        snapshot: bool  head_sha is a snapshot commit, not HEAD
+        commits: int
+        uncommitted: int  files the scope adds beyond HEAD
+        untracked: int
     }
     HuntResult *-- Spec
     Spec *-- Requirement
@@ -414,7 +501,17 @@ classDiagram
     SessionResult *-- PrRef
     SessionResult *-- LaneRun
     SessionResult *-- Finding
+    SessionResult o-- Delta
+    Finding o-- FindingDelta
+    PrRef o-- LocalMeta
 ```
+
+A finding on a local change has `pr_number` 0. After the merge the tool sets
+`pr_number` from `prForFinding`, which falls back to the only group entry of
+the finding's repo when the number matches none, so a model that writes a
+wrong number for a local change still lands on it. `HUNT_SCHEMA` is unchanged.
+`PrRef.kind`, `PrRef.local`, `Finding.delta` and `SessionResult.delta` are
+additions; older sessions load without them.
 
 `head_sha` on `PrRef` is what the poster uses as `commit_id`, so comments
 land on the exact commit that was reviewed. `notes`, `cost_usd`, `turns`, `lanes`,
@@ -434,7 +531,7 @@ flowchart TD
     BIN --> SRV[src/server.js\nHTTP + SSE]
     SRV --> REV
     SRV --> POST
-    SRV --> PARSE[src/parse.js\nparsePr, parseGroups, prForFinding]
+    SRV --> PARSE[src/parse.js\nparsePr, parseLocal, parseRef, parseGroups,\nprForFinding, isLocalEntry]
     POST --> PARSE
     BIN --> PARSE
     REV --> PARSE
@@ -446,8 +543,16 @@ flowchart TD
     REV --> CL[src/claude.js\nclaudeJson, classifyEvent]
     REV --> LN[src/lanes.js\nLANES, laneText, parseLanes, mergeHunts]
     BIN --> LN
-    REV --> REP[src/report.js\nrenderReport, sortKey, proofRank, findingComment, proofComment]
+    REV --> REP[src/report.js\nrenderReport, sortKey, proofRank, findingComment, proofComment,\nfixPrompt, renderFixes, failingFindings, changeLabel]
     REV --> PV[src/prove.js\nproveFinding, decideProof, runShell]
+    REV --> LO[src/local.js\ndescribeLocal, snapshot, resolveBase,\nresolveRepoDir, localPr, localMeta, previewLocal]
+    REV --> DLT[src/delta.js\ncompareFindings, pickPrevious, groupKey]
+    DLT --> LN
+    LO --> CO
+    LO --> DS
+    SRV --> LO
+    BIN --> LO
+    BIN --> REP
     PV --> CO
     PV --> CL
     PV --> SCH
@@ -466,7 +571,10 @@ texts and merges lane results without calling any tool. `src/prove.js` is
 the only module that runs a command the model wrote (`runShell`), and only
 when `--prove` is set; `decideProof` in it is pure. `prForFinding` lives in
 `src/parse.js` so the prove pass and the poster match a finding to its PR the
-same way; `src/post.js` re-exports it.
+same way; `src/post.js` re-exports it. `src/local.js` is the only module that
+reads a developer's working tree; it runs `git` directly (no `gh`) and never
+writes to the developer's index, working tree or refs. `src/delta.js` is pure:
+it compares two findings lists and never reads disk itself.
 
 `claudeJson` takes a `tools` allowlist, `READ_ONLY_TOOLS` unless the caller is
 the prove pass, and returns `{data, cost, turns}`. When a run ends at its turn cap
@@ -481,6 +589,7 @@ What one run leaves on disk.
 reviews/20261015-181610-screen-management/
 ├── context.md                      PR bodies (marked as claims), diff stats, checkout paths, diff paths, label, repos under codebase root
 ├── <owner>__<repo>__pr<N>.diff     one per PR, read by the hunt pass
+├── <owner>__<repo>__local.diff     one per local change: base (merge base) to snapshot
 ├── hunt-lanes/<lane>.json          raw output of each hunt lane that returned a result
 ├── hunt.json                       merged hunt output with lanes[] per finding (survives a failed verify)
 ├── trace.jsonl                     one event per line: ts, phase, kind, msg (tool calls, notes, verdicts)
@@ -488,6 +597,7 @@ reviews/20261015-181610-screen-management/
 ├── proofs/<id>-<test file name>    --prove only: the test the prover wrote, when it wrote one
 ├── findings.json                   hunt + verification + proof, sorted; notes; total cost and turns; input to `post`
 ├── report.md                       the terminal report, plain text
+├── fixes.md                        local changes only: one prompt for a coding agent covering every live finding
 └── ws/                             worktrees, and ws/prove/<id>/<repo> proof worktrees; removed unless --keep-workspace
 ```
 
@@ -504,9 +614,13 @@ sequenceDiagram
     participant S as src/server.js
     participant R as reviewGroup
 
-    H->>B: paste links
+    H->>B: paste links, or pick repo + scope + base and Add (writes a local: line)
+    B->>S: GET /api/repos?codebase=
+    S-->>B: repos under the root with their branch
     B->>S: GET /api/parse?text=
     S-->>B: groups preview
+    B->>S: GET /api/local?ref=local:...&codebase= (per local line)
+    S-->>B: branch, base, commits, uncommitted, untracked, files, +/- lines
     H->>B: click Review
     B->>S: POST /api/review {text, codebase, prove}
     S->>S: startRun: async task, one group
@@ -542,18 +656,27 @@ Endpoints:
 | GET | `/` | the page |
 | GET | `/api/config?codebase=` | default codebase root, or whether a given one exists and how many repos it holds |
 | GET | `/api/parse?text=` | preview of the group parsed from pasted text |
+| GET | `/api/repos?codebase=` | repos under the codebase root with their current branch, for the local-change picker |
+| GET | `/api/local?ref=&codebase=` | what one `local:` line would review (`previewLocal`): repo, branch, scope, base, commits, uncommitted and untracked counts, files and lines. Reads git only |
 | POST | `/api/review` | start a run; body `{text, codebase, prove}`; `prove: true` runs the prove pass |
 | GET | `/api/run?id=` | run status |
 | GET | `/api/events?id=` | SSE stream of trace events; ends with `run_done` |
 | GET | `/api/sessions` | past sessions on disk, newest first |
-| GET | `/api/session?name=` | one session: findings, trace, report.md, and `comments`, the GitHub comment text of each finding rendered by `findingComment` |
-| POST | `/api/post` | post one finding; refused without `confirmed: true` |
+| GET | `/api/session?name=` | one session: findings, trace, report.md, `comments` (the GitHub comment text of each finding, from `findingComment`), `fix_prompts` (each finding's `fixPrompt`) and `fixes_md` (`renderFixes`) |
+| POST | `/api/post` | post one finding; refused without `confirmed: true`, and for a finding on a local change |
 
 Every POST must carry the header `x-advreview: 1`, which the page adds to its
 `fetch` calls. A browser sends a custom header cross-origin only after a CORS
 preflight, and this server never answers one, so a page on another site
 cannot start a review or post a comment through the reviewer's local server.
 A POST without the header gets 403.
+
+The input pane has a local-change picker under the text area: a repo select
+filled from `/api/repos`, a scope select, a base field and an Add button that
+writes a `local:` line (replacing an earlier line for the same directory). A
+preview line per local change, from `/api/local`, shows what it covers; an
+error there disables Review. A run's tab takes the session's label when the
+run finishes, so a local review shows `<repo> <branch>`.
 
 The input pane has a "Prove findings" checkbox, off on every page load, that
 sends `prove: true`. The report pane renders, in order: codebase root, PR
@@ -562,7 +685,13 @@ proofs ran), summary, cross-PR check, spec table, findings (live, then
 refuted, with an `N LANES` flag on findings several lanes found, a `PROVEN
 REGRESSION`, `REPRODUCED` or `NOT REPRODUCED` flag, and a proof block with the
 command, exit codes, output tail and the test), notes, the lanes that ran with the raw and merged
-candidate counts, and the total model cost and turns. Tool events from a
+candidate counts, and the total model cost and turns. When the session was compared with an
+earlier one, a "Since the last review" box above the summary shows the new,
+still-open and not-reported-again counts and lists the findings not reported
+again, and each finding carries a `NEW` or `STILL OPEN · was F<n>` flag. A
+finding on a local change shows a `LOCAL` flag in place of its post checkbox.
+Every finding has a "Copy fix prompt" button, and the header a "Copy fix
+prompt" button for all of them. Tool events from a
 lane show its tag, for example `[hunt state]`, so interleaved lanes stay
 readable in the trace pane. The post dialog fills its comment from the
 session's `comments`, so the UI and `advreview post` send the same text,
@@ -620,6 +749,24 @@ server-only `status` and `run_done`. Phases: `checkout`, `hunt`, `verify`,
   gets its own worktree, so parallel provers cannot see each other's files. A
   proof that cannot run costs nothing but its turns: the finding keeps its
   verify verdict.
+- **A local change is a PR with number 0.** Turning uncommitted work into a
+  head commit and a base commit means the context, the three passes, the
+  prove pass's head and base re-runs, the report and the lane merge need no
+  second code path. The cost is one snapshot commit object per review, which
+  git garbage-collects later because nothing references it.
+- **Snapshot, never the live working tree.** The reviewer reads a worktree of
+  a snapshot commit, not the developer's directory. The developer can keep
+  editing while a review runs, and every finding points at the code that was
+  actually reviewed. The snapshot uses a throwaway index file, so the
+  developer's staged state is never touched, not even its stat cache.
+- **Re-review delta in code.** Before a PR the loop is review, fix, review.
+  Matching the new findings against the last review of the same changes uses
+  the same rule as the lane merge and no model call, so it cannot invent a
+  "fixed". It reports "not reported again", never "fixed", because one model
+  run can miss what another found.
+- **Local findings are fixed, not posted.** A local change has no PR and its
+  author is the reviewer, so the useful output is a prompt for a coding agent
+  (`fixes.md`) rather than a comment.
 - **Node package, zero dependencies.** Runs with the Node already on a
   developer's machine. Nothing to install behind a corporate proxy, no lock
   file to audit, no build step.

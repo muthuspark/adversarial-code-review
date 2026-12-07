@@ -1,7 +1,7 @@
 {
   "name": "advreview",
-  "version": "1.4.0",
-  "description": "Adversarial review of dependent GitHub pull requests, driven by the local claude CLI. No API key, no runtime dependencies.",
+  "version": "1.5.0",
+  "description": "Adversarial review of dependent GitHub pull requests and local changes, driven by the local claude CLI. No API key, no runtime dependencies.",
   "type": "module",
   "bin": { "advreview": "bin/advreview.js" },
   "main": "src/review.js",
