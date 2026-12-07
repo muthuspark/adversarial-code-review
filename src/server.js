@@ -10,7 +10,7 @@ import { postFinding } from "./post.js";
 import { verdictOf } from "./report.js";
 
 const UI = path.join(ROOT, "ui", "index.html");
-const RUNS = new Map();   // id -> {id, codebase, groups, events, waiters}
+const RUNS = new Map();   // id -> {id, codebase, prove, groups, events, waiters}
 
 /**
  * Every state-changing request must carry this header. A browser only sends a custom header after a CORS
@@ -19,13 +19,13 @@ const RUNS = new Map();   // id -> {id, codebase, groups, events, waiters}
  */
 export const UI_HEADER = "x-advreview";
 
-function startRun(text, codebase) {
+function startRun(text, codebase, prove = false) {
   const groups = parseGroups(text);
   if (!groups.length) throw new Error("no PR links found");
   const cb = expand(codebase || DEFAULT_CODEBASE);
   if (!fs.existsSync(cb) || !fs.statSync(cb).isDirectory()) throw new Error(`codebase root not found: ${cb}`);
   const run = {
-    id: randomUUID().slice(0, 8), codebase: cb,
+    id: randomUUID().slice(0, 8), codebase: cb, prove: prove === true,
     groups: groups.map((g, i) => ({ index: i, label: g.label, prs: g.prs, status: "queued", session: null, findings: null, error: null })),
     events: [], waiters: [],
   };
@@ -48,7 +48,7 @@ async function runReview(run) {
     g.status = "running";
     push(run, { ts: now(), group: gi, kind: "status", status: "running" });
     try {
-      const sessionDir = await reviewGroup(g.label, g.prs, { codebase: run.codebase, quiet: true, sink: (ev) => push(run, { ...ev, group: gi }) });
+      const sessionDir = await reviewGroup(g.label, g.prs, { codebase: run.codebase, prove: run.prove, quiet: true, sink: (ev) => push(run, { ...ev, group: gi }) });
       g.session = path.basename(sessionDir);
       const data = JSON.parse(fs.readFileSync(path.join(sessionDir, "findings.json"), "utf8"));
       g.findings = data.findings.filter((f) => verdictOf(f) !== "REFUTED").length;
@@ -63,7 +63,7 @@ async function runReview(run) {
   push(run, { ts: now(), group: -1, kind: "run_done" });
 }
 
-const publicRun = (run) => ({ id: run.id, codebase: run.codebase, groups: run.groups });
+const publicRun = (run) => ({ id: run.id, codebase: run.codebase, prove: run.prove, groups: run.groups });
 
 function json(res, code, data) {
   const raw = Buffer.from(JSON.stringify(data));
@@ -130,7 +130,7 @@ export function createServer() {
       if (req.method === "POST") {
         if (req.headers[UI_HEADER] !== "1") return json(res, 403, { error: `missing ${UI_HEADER} header; only the advreview page may change state` });
         const body = await readBody(req);
-        if (u.pathname === "/api/review") return json(res, 200, publicRun(startRun(body.text || "", body.codebase)));
+        if (u.pathname === "/api/review") return json(res, 200, publicRun(startRun(body.text || "", body.codebase, body.prove)));
         if (u.pathname === "/api/post") {
           if (body.confirmed !== true) return json(res, 400, { error: "confirmation flag missing" });
           return json(res, 200, postFinding(body.session, body.id, body.body));

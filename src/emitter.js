@@ -6,7 +6,7 @@ export function log(msg) {
   process.stderr.write(`\x1b[90m[advreview]\x1b[0m ${msg}\n`);
 }
 
-const LOGGED = new Set(["info", "ok", "warn", "error", "verdict"]);
+const LOGGED = new Set(["info", "ok", "warn", "error", "verdict", "proof"]);
 
 export class Emitter {
   constructor(sessionDir = null, sink = null, quiet = false) {

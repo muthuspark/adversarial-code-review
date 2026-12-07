@@ -78,3 +78,28 @@ export function removeWorktree(clone, dest) {
 export function isCacheClone(dir) {
   return dir.startsWith(CACHE);
 }
+
+/** Detached worktree of clone at sha, for a proof run. No fetch: the commit is already there from worktreeForPr. */
+export function addWorktree(clone, sha, dest) {
+  if (fs.existsSync(dest)) {
+    spawnSync("git", ["worktree", "remove", "--force", dest], { cwd: clone });
+    fs.rmSync(dest, { recursive: true, force: true });
+  }
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  git(["worktree", "add", "--detach", dest, sha], clone);
+  return dest;
+}
+
+/** The commit a PR branched from: merge-base of head and base, or the base tip when git cannot tell. */
+export function mergeBase(dir, head, base) {
+  const r = spawnSync("git", ["merge-base", head, base], { cwd: dir, encoding: "utf8" });
+  return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : base;
+}
+
+/**
+ * Move a proof worktree to another commit, discarding its tracked changes. Untracked files the proof
+ * created (a new test file, a node_modules symlink) stay. Returns false when git refuses.
+ */
+export function forceCheckout(dir, sha) {
+  return spawnSync("git", ["checkout", "--force", "--detach", sha], { cwd: dir, encoding: "utf8" }).status === 0;
+}

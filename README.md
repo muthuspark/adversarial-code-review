@@ -8,8 +8,13 @@ and consumers in other projects that the PRs never touched.
 ![advreview web UI: PR input on the left, report in the middle, trace on the right](docs/ui.png)
 
 - **No API key.** Uses your `claude` login.
-- **Read-only.** The reviewer reads code and git history. It never runs tests,
-  builds, or any code from the PRs.
+- **Read-only by default.** The reviewer reads code and git history. It never
+  runs tests, builds, or any code from the PRs, unless you ask for proofs.
+- **Proof, not opinion, when you want it.** Tick **Prove findings** (or pass
+  `--prove`) and every surviving finding gets one test written for it. advreview
+  runs that test itself at the PR head and at the commit the PR branched from.
+  Fails at head and passes at base: a **PROVEN REGRESSION**, ranked first, with
+  the failing test and its output ready to post.
 - **Human posts.** Nothing reaches GitHub until you confirm each comment.
 
 ## Requirements
@@ -59,21 +64,23 @@ The page has three panes: **PR input** on the left, **Report** in the middle,
    it.
 2. **Paste PR links**, one per line. See [PRs](#prs) below for what is
    accepted and how the set is treated.
-3. **Review.** The Trace pane streams the run: checkouts, every file read,
+3. **Prove findings** (optional, off by default). See
+   [Proving findings](#proving-findings). It runs PR code on your machine.
+4. **Review.** The Trace pane streams the run: checkouts, every file read,
    grep, git command, the reviewer's notes, and each verify verdict. Cost and
    tool-call count sit in the pane header. **Review details** under the button
    shows what the reviewer was given.
-4. **Report** fills in when the run ends: summary, cross-PR contract check,
+5. **Report** fills in when the run ends: summary, cross-PR contract check,
    spec compliance table, findings ranked by severity, refuted findings in a
    footer, then **Notes**: observations below the reporting bar (a suspected
    defect under 50%, a doc gap, a PR-body claim the reviewer could not check,
    a pre-existing defect, a change that reaches paths the PR body does not
    mention). Notes are never posted. The total model cost closes the report.
    **Copy report.md** copies it as plain text.
-5. **Post.** Tick findings, click **Post selected**. Each one opens in a
+6. **Post.** Tick findings, click **Post selected**. Each one opens in a
    dialog with the editable comment and its own Post / Skip / Stop. Posted
    findings show a link to the GitHub comment.
-6. **History** (top right) reopens any past session with its trace and
+7. **History** (top right) reopens any past session with its trace and
    report.
 
 A run keeps going if you close the page. Reopen it from History when done.
@@ -125,6 +132,38 @@ Repos under the codebase root that have no PR in the set are read at whatever
 branch you have checked out locally. Pull them to master before an important
 review.
 
+### Proving findings
+
+Hunt and verify only read code. A finding both passes agree on can still be
+wrong, and an author can still argue with it. With **Prove findings** ticked
+(CLI: `--prove`), each finding that verify did not refute goes to one more
+model run, which:
+
+1. gets its own throwaway worktree at the PR head under `ws/prove/<id>/`,
+2. finds the repo's test runner, reusing dependencies from your local clone
+   (for example a `node_modules` symlink) before installing anything,
+3. writes one test that drives the failure scenario and asserts the correct
+   behavior.
+
+The model only claims. advreview then resets the worktree to the exact PR
+head, puts the test back, and runs the model's command itself. If it fails,
+it checks out the commit the PR branched from and runs it again:
+
+| PR head | Base | Result |
+|---|---|---|
+| fails | passes | **PROVEN REGRESSION**: the PR introduced it. Ranked above every other finding. |
+| fails | fails | **REPRODUCED**: the defect is real; it was there before, or the test needs code the PR adds. |
+| passes | | **NOT REPRODUCED**: the test drove the scenario and the defect did not happen. |
+| no test, no command, timeout | | could not run: the finding keeps its verify verdict. |
+
+A reproduced finding's comment carries the failing test, the command and its
+output in a folded block, so the author can run it. Every test is saved
+under `reviews/<session>/proofs/`. Each re-run is capped at 10 minutes.
+
+This runs PR code and its tests with your user's permissions. Use it on PRs
+whose code you would run anyway. Expect about $0.15 to $2 per finding, more
+when the runner needs setup.
+
 ### Posting comments
 
 A posted finding becomes an inline review comment at the finding's file and
@@ -148,6 +187,7 @@ posted until you click Post in the per-finding dialog.
 | Verify pass shows `UNCERTAIN · verify pass failed` | That one verify run failed (often quota). The finding is kept unverified. |
 | Trace shows `turn cap N reached without a result, asking it to wrap up` | The reviewer spent every turn reading. It is resumed once and told to answer from what it has. Raise `--max-turns` for very large groups. |
 | `POST` to the server answers 403 `missing x-advreview header` | Only the served page may start reviews or post. Scripts must send `x-advreview: 1`. |
+| Every proof says `could-not-run` | The prover could not get the test runner going in a fresh worktree. Install dependencies in your local clone under the codebase root; the prover links them instead of installing. Raise `--prove-turns` for slow setups. |
 | Trace shows paths under `reviews/.../ws/` | Normal: the reviewer reads the PR worktree, not your checkout. |
 
 ## Further reading

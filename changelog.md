@@ -1,3 +1,19 @@
+07.12.2026 - 1.4.0
+------------------
+New Features:
+- New --prove flag and "Prove findings" checkbox: every finding that survives verify gets a test written for it in a throwaway worktree, and advreview runs that test itself at the PR head and at the commit the PR branched from.
+- A test that fails at the PR head and passes on the base is a PROVEN REGRESSION; it ranks above every other finding, whatever the verifier said.
+- A test that fails on both is flagged REPRODUCED, and a claimed failure that passes when advreview re-runs it is flagged NOT REPRODUCED, so a model cannot fake a proof.
+- The GitHub comment of a reproduced finding carries the failing test, the command to run it, and its output, folded away.
+- The report and the web UI show proof counts, and each finding shows its proof, exit codes at head and base, the output tail and the test.
+- Each proof is saved to proofs/<id>.json, with the test beside it, in the session directory.
+- New flag --prove-turns caps each prove run (default 80).
+Fixed Bugs:
+- The terminal report's Findings heading now states how many findings were reported and how many verify refuted.
+Other Changes:
+- The web UI now posts the exact comment text the CLI would post, rendered by the server, instead of keeping its own copy.
+- The prove pass is the only part of advreview that runs PR code; it is off unless asked for on each run.
+
 07.12.2026 - 1.3.0
 ------------------
 New Features:

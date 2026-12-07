@@ -60,7 +60,9 @@ test("GET endpoints: parse, sessions, session, 404s", async () => {
   assert.equal(sessions.length, 1);
   const one = await fetch(`${base}/api/session?name=20260101-000000-good`);
   assert.equal(one.status, 200);
-  assert.equal((await one.json()).findings.label, "L");
+  const data = await one.json();
+  assert.equal(data.findings.label, "L");
+  assert.match(data.comments.F2, /^\*\*MEDIUM: t2\*\*/, "the server renders each finding's comment for the UI");
   assert.equal((await fetch(`${base}/api/session?name=missing`)).status, 404);
   assert.equal((await fetch(`${base}/api/run?id=nope`)).status, 404);
   assert.equal((await fetch(`${base}/api/nothing`)).status, 404);

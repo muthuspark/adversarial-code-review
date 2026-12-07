@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { renderReport, sortKey, findingComment, verdictOf } from "../src/report.js";
+import { renderReport, sortKey, findingComment, verdictOf, proofRank, proofFlag, proofComment } from "../src/report.js";
 
 const finding = (over) => ({
   id: "F1", repo: "o/r", pr_number: 1, file: "a.js", line: 3, severity: "high", category: "regression",
@@ -68,4 +68,47 @@ test("findingComment uses the verifier's confidence when present", () => {
   const c = findingComment(finding({ suggested_fix: "do x", verification: { verdict: "CONFIRMED", confidence: 95 } }));
   assert.match(c, /confidence 95%/);
   assert.match(c, /\*\*Suggested fix:\*\* do x/);
+});
+
+const proof = (over) => ({
+  status: "reproduced", regression: true, note: "fails at the PR head and passes at the base commit: the PR introduced it",
+  test_file: "test/repro.test.js", test_code: "expect(f()).toBe(1);\n", command: "npx jest test/repro.test.js",
+  reasoning: "drives f with an empty list", head: { exit_code: 1, seconds: 2.5, output: "FAIL\nExpected 1, received 2" },
+  base: { exit_code: 0, seconds: 2.1, output: "PASS" }, base_sha: "abcdef1234567890", ...over,
+});
+
+test("sortKey puts a proven regression first, then other reproductions, refuted always last", () => {
+  const plain = finding({ id: "plain", severity: "critical", verification: { verdict: "CONFIRMED", confidence: 99 } });
+  const repro = finding({ id: "repro", severity: "medium", verification: { verdict: "CONFIRMED" }, proof: proof({ regression: false }) });
+  const proven = finding({ id: "proven", severity: "medium", verification: { verdict: "UNCERTAIN" }, proof: proof() });
+  const failed = finding({ id: "failed", verification: { verdict: "CONFIRMED" }, proof: proof({ status: "not-reproduced", regression: null }) });
+  const dead = finding({ id: "dead", verification: { verdict: "REFUTED" } });
+  assert.deepEqual([dead, failed, plain, repro, proven].sort(sortKey).map((f) => f.id), ["proven", "repro", "plain", "failed", "dead"]);
+  assert.deepEqual([proven, repro, plain].map(proofRank), [0, 1, 2]);
+  assert.deepEqual([proven, repro, failed, plain].map(proofFlag), ["PROVEN REGRESSION", "REPRODUCED", "NOT REPRODUCED", ""]);
+});
+
+test("renderReport shows the proof flag, block, output tail and proof counts", () => {
+  const r = base();
+  r.findings = [finding({ verification: { verdict: "CONFIRMED", confidence: 80 }, proof: proof() })];
+  const out = renderReport(r, false);
+  assert.match(out, /\[CONFIRMED 80%\]  PROVEN REGRESSION/);
+  assert.match(out, /proofs: 1 proven regression, 0 reproduced, 0 not reproduced or not run/);
+  assert.match(out, /Proof: reproduced \(fails at the PR head and passes at the base commit: the PR introduced it\)\.\s+drives f/);
+  assert.match(out, /  Run:  npx jest test\/repro\.test\.js/);
+  assert.match(out, /At PR head: exit 1 in 2\.5s · at base abcdef1234: exit 0 in 2\.1s/);
+  assert.match(out, /    \| Expected 1, received 2/);
+  assert.doesNotMatch(renderReport({ ...base(), findings: [finding()] }, false), /proofs:/);
+});
+
+test("findingComment appends the reproduction only when the test reproduced", () => {
+  const c = findingComment(finding({ proof: proof() }));
+  assert.match(c, /\*\*Reproduced:\*\* this test fails at the PR head and passes on the commit the PR branched from\. advreview ran it itself/);
+  assert.match(c, /<details><summary>Failing test <code>test\/repro\.test\.js<\/code><\/summary>/);
+  assert.match(c, /```javascript\nexpect\(f\(\)\)\.toBe\(1\);\n```/);
+  assert.match(c, /```sh\nnpx jest test\/repro\.test\.js\n```/);
+  assert.match(c, /Output at the PR head \(exit 1\):/);
+  assert.equal(proofComment(proof({ status: "not-reproduced" })), "");
+  assert.doesNotMatch(findingComment(finding({ proof: proof({ status: "could-not-run", test_code: "" }) })), /Reproduced/);
+  assert.match(findingComment(finding({ proof: proof({ regression: false }) })), /\*\*Reproduced:\*\* this test fails at the PR head\. /);
 });

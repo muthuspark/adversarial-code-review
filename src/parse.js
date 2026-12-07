@@ -35,3 +35,13 @@ export function parseGroups(text) {
 export function slug(s) {
   return String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 }
+
+/** The PR a finding belongs to. Matches on repo name, with the owner too when the finding carries one. */
+export function prForFinding(prs, f) {
+  const parts = String(f.repo || "").split("/");
+  const name = parts.pop();
+  const owner = parts.pop();
+  return prs.find((p) => p.repo === name && p.number === f.pr_number && (!owner || p.owner.toLowerCase() === owner.toLowerCase()))
+    || prs.find((p) => p.repo === name && p.number === f.pr_number)
+    || null;
+}

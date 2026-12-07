@@ -3,11 +3,11 @@
 | Field | Value |
 |---|---|
 | Document | SRS for advreview, adversarial pull-request review tool |
-| Version | 1.3 |
+| Version | 1.4 |
 | Status | Baseline, matches the code as of 2026-12-07 |
 | Format | IEEE 29148 style: introduction, overall description, specific requirements, verification |
 | Owner | Muthukrishnan Thukkaram |
-| Related | `ARCHITECTURE.md` (design), `README.md` (usage), `package.json`, `prompts/hunt.md`, `prompts/verify.md` |
+| Related | `ARCHITECTURE.md` (design), `README.md` (usage), `package.json`, `prompts/hunt.md`, `prompts/verify.md`, `prompts/prove.md` |
 
 Requirement language: **shall** is mandatory, **should** is recommended, **may** is optional. Each requirement has an ID for traceability. Acceptance criteria use Given / When / Then.
 
@@ -29,6 +29,7 @@ advreview covers:
 - Validating the PRs against a specification when one is part of the set.
 - Checking dependent projects in the same codebase for consumers that the PRs break.
 - Verifying each candidate finding in a separate, independent pass.
+- When the reviewer asks for it, proving each surviving finding by execution: a test written for it and run by the tool at the PR head and at the commit the PR branched from.
 - Presenting the findings to the human in a terminal and in a local web page.
 - Posting selected findings to GitHub as review comments, one at a time, each after explicit human confirmation.
 
@@ -37,7 +38,7 @@ advreview does not cover:
 - Automated merge decisions or CI gating.
 - Fixing code.
 - Style, formatting, or naming review.
-- Running tests, builds, or any code from the PRs.
+- Running tests, builds, or any code from the PRs, except in the prove pass, which runs only when the reviewer asks for it (FR-57).
 
 ### 1.3 Definitions
 
@@ -52,6 +53,9 @@ advreview does not cover:
 | Worktree | A git worktree of a PR repo at the PR head commit, created for the session. |
 | Hunt pass | The first `claude -p` run. Reads everything and emits candidate findings. |
 | Verify pass | One `claude -p` run per candidate finding, instructed to refute it. |
+| Prove pass | Opt-in. One `claude -p` run per non-refuted finding, in its own worktree, that writes a test for the finding; the tool then runs that test itself. |
+| Proof | The outcome of the prove pass for one finding: reproduced, not-reproduced, or could-not-run, with the test and the tool's own runs. |
+| Proven regression | A proof whose test fails at the PR head and passes at the merge base, in the tool's own runs. |
 | Finding | A reported defect with file, line, severity, failure scenario, evidence, and confidence. |
 | Spec | Requirements the PRs claim to implement, found in a PR body or in a spec file in the group's diffs. |
 | Trace | The ordered list of events a session emits: checkouts, tool calls, model notes, verdicts. |
@@ -86,6 +90,7 @@ reviewer ──> CLI or web UI ──> core (src/*.js) ──> gh, git, claude -
 4. Build a context document describing the group, the checkouts, and every repo under the codebase root.
 5. Run the hunt pass and collect structured candidate findings and spec compliance.
 6. Run a verify pass per finding and record a verdict.
+6a. On request, prove each non-refuted finding with a test the tool runs at head and base.
 7. Render a report to the terminal, to disk, and to the web page.
 8. Stream the trace live to the web page.
 9. Post confirmed findings to GitHub.
@@ -110,7 +115,7 @@ reviewer ──> CLI or web UI ──> core (src/*.js) ──> gh, git, claude -
 
 - C-1: No API key. All model access goes through the logged-in `claude` CLI.
 - C-2: No npm dependencies. Node built-ins only. No build step for the UI.
-- C-3: The reviewer model shall never execute PR code, tests, or builds.
+- C-3: The hunt and verify passes shall never execute PR code, tests, or builds. Only the prove pass may, and only when the user asks for it for that run (FR-57).
 - C-4: Nothing is written to GitHub without a per-finding human confirmation.
 - C-5: The reviewer's own branches and working trees under the codebase root are never modified.
 
@@ -118,7 +123,7 @@ reviewer ──> CLI or web UI ──> core (src/*.js) ──> gh, git, claude -
 
 - A-1: Dependent projects under the codebase root are at whatever branch the developer has checked out. The tool reports against that state and says so.
 - A-2: The spec for a feature, when it exists, is in a PR body or in a file changed by a PR in the group. There is no side channel for a spec.
-- A-3: `claude` honors `--allowedTools` and `--permission-mode dontAsk`, so writes are denied. Claude Code may still auto-allow a few read-only shell commands such as `wc` or `ls`.
+- A-3: `claude` honors `--allowedTools` and `--permission-mode dontAsk`, so writes are denied in the hunt and verify passes. Claude Code may still auto-allow a few read-only shell commands such as `wc` or `ls`.
 - A-4: Usage limits on the Claude account may interrupt a run. The tool degrades rather than losing completed work.
 
 ---
@@ -200,11 +205,11 @@ Acceptance:
 
 ### 3.6 Findings and report
 
-**FR-28** The system shall order findings by verdict (CONFIRMED, UNCERTAIN, REFUTED), then severity (critical, high, medium), then number of lanes that found the finding descending, then confidence descending.
+**FR-28** The system shall order findings with REFUTED last, then by proof (proven regression, then other reproductions, then the rest), then verdict (CONFIRMED, UNCERTAIN), then severity (critical, high, medium), then number of lanes that found the finding descending, then confidence descending.
 
-**FR-29** The report shall contain: the PR list with links; the summary; cross-PR notes when present; spec compliance with each requirement's status and evidence for non-met ones; each non-refuted finding with severity, verdict and confidence, title, repo and PR, file and line, category, problem, failure scenario, evidence, suggested fix, and flags CROSS-PR, SPEC-GAP, AFFECTS {repo}, and {N} LANES when more than one lane found it; refuted findings in a separate footer with the verifier's reasoning; the notes, each with kind, location and text, under a heading that says they are below the bar and not posted; the lanes that ran, any that failed, and the raw and merged candidate counts; and the total model cost and turn count of the session.
+**FR-29** The report shall contain: the PR list with links; the summary; cross-PR notes when present; spec compliance with each requirement's status and evidence for non-met ones; each non-refuted finding with severity, verdict and confidence, title, repo and PR, file and line, category, problem, failure scenario, evidence, suggested fix, and flags CROSS-PR, SPEC-GAP, AFFECTS {repo}, {N} LANES when more than one lane found it, and PROVEN REGRESSION, REPRODUCED or NOT REPRODUCED when a proof ran; for a finding with a proof, its status and reason, the test file, the command, the exit codes at head and base, and the tail of the failing output; refuted findings in a separate footer with the verifier's reasoning; the notes, each with kind, location and text, under a heading that says they are below the bar and not posted; the lanes that ran, any that failed, and the raw and merged candidate counts; the counts of proven regressions, reproductions and other proofs when the prove pass ran; and the total model cost and turn count of the session.
 
-**FR-30** The system shall write `findings.json` (full structured result), `report.md` (plain text report), `trace.jsonl` (one event per line), `context.md`, `hunt.json`, `hunt-lanes/{lane}.json`, and the diff files into `reviews/{timestamp}[-{label}]/`.
+**FR-30** The system shall write `findings.json` (full structured result), `report.md` (plain text report), `trace.jsonl` (one event per line), `context.md`, `hunt.json`, `hunt-lanes/{lane}.json`, the diff files, and with the prove pass `proofs/{id}.json` and `proofs/{id}-{test file name}`, into `reviews/{timestamp}[-{label}]/`.
 
 **FR-31** When no finding survives, the report shall say PASS and show the spec table.
 
@@ -212,7 +217,7 @@ Acceptance:
 
 **FR-32** The system shall emit a trace event for: each PR checkout; the start and end of each model run with turn count and cost; each tool call the model makes (tool name and a one-line argument summary with paths shown relative to the worktree); each text note the model writes; each verify verdict with running count; session completion; and errors.
 
-**FR-33** Trace events shall carry a timestamp, a phase (checkout, hunt, verify, done), a kind, and a message.
+**FR-33** Trace events shall carry a timestamp, a phase (checkout, hunt, verify, prove, done), a kind, and a message. Each finished proof shall emit an event of kind `proof` with the finding id, status, regression flag and running count.
 
 **FR-34** Paths in trace messages shall be shown relative to the worktree or session directory.
 
@@ -220,7 +225,7 @@ Acceptance:
 
 **FR-35** `advreview review <refs...> | --input FILE | --input -` shall run a session and print the report with ANSI colors when attached to a terminal.
 
-**FR-36** `review` shall accept `--codebase`, `--model`, `--no-verify`, `--parallel`, `--max-turns` (per lane), `--verify-turns`, `--keep-workspace`, `--lanes` (all, single, or a comma list of lane names; an unknown or repeated name is rejected before any network call). `--parallel`, `--max-turns`, `--verify-turns` and the `serve` port shall be rejected with a clear error unless they are whole numbers of at least one, before any network call.
+**FR-36** `review` shall accept `--codebase`, `--model`, `--no-verify`, `--parallel`, `--max-turns` (per lane), `--verify-turns`, `--keep-workspace`, `--lanes` (all, single, or a comma list of lane names; an unknown or repeated name is rejected before any network call), `--prove`, `--prove-turns` (default 80). `--parallel`, `--max-turns`, `--verify-turns`, `--prove-turns` and the `serve` port shall be rejected with a clear error unless they are whole numbers of at least one, before any network call.
 
 **FR-37** `advreview post <session-dir>` shall walk the non-refuted findings and, for each, show the comment and accept `y` (post), `n` (skip), `e` (edit in `$EDITOR` then re-ask), `q` (stop).
 
@@ -228,9 +233,9 @@ Acceptance:
 
 **FR-38** `advreview serve [port]` shall serve a single HTML page on `localhost:8765` by default using only Node built-in modules.
 
-**FR-39** The page shall provide: a text area for PR links with a live parse preview (PR count and label); a codebase root field with live validation and repo count, remembered in the browser; a Review button, disabled until the input parses and the root exists; a trace pane that streams events live grouped by phase, with running cost and tool-call count; a report pane that renders the report when the session ends, including the notes section and the session's total cost; a History dropdown that reopens any past session with its trace and report; a Copy report.md button.
+**FR-39** The page shall provide: a text area for PR links with a live parse preview (PR count and label); a codebase root field with live validation and repo count, remembered in the browser; a "Prove findings" checkbox, off on every page load and never remembered, whose label says it runs PR code on this machine; a Review button, disabled until the input parses and the root exists; a trace pane that streams events live grouped by phase, with running cost and tool-call count; a report pane that renders the report when the session ends, including the notes section and the session's total cost; a History dropdown that reopens any past session with its trace and report; a Copy report.md button.
 
-**FR-40** The server shall expose: `GET /api/config`, `GET /api/parse`, `POST /api/review`, `GET /api/run`, `GET /api/events` (Server-Sent Events), `GET /api/sessions`, `GET /api/session`, `POST /api/post`.
+**FR-40** The server shall expose: `GET /api/config`, `GET /api/parse`, `POST /api/review`, `GET /api/run`, `GET /api/events` (Server-Sent Events), `GET /api/sessions`, `GET /api/session`, `POST /api/post`. `POST /api/review` accepts `prove: true` to run the prove pass. `GET /api/session` returns each finding's comment text as rendered by the CLI's poster, and the page posts that text, so both front ends post the same comment.
 
 **FR-41** The event stream shall support resuming from an event index so a reconnecting client misses nothing.
 
@@ -250,7 +255,9 @@ Acceptance:
 
 ### 3.11 Safety and permissions
 
-**FR-48** Every model run shall use `--permission-mode dontAsk` and an allowlist limited to Read, Grep, Glob, Agent, and `git log`, `git diff`, `git show`, `git blame`, `git grep`, `git status`, plus `ls`, `wc`, `cat`, `head`, `tail`. No write, edit, network, package, test, or build command shall be allowed.
+**FR-48** Every hunt and verify model run shall use `--permission-mode dontAsk` and an allowlist limited to Read, Grep, Glob, Agent, and `git log`, `git diff`, `git show`, `git blame`, `git grep`, `git status`, plus `ls`, `wc`, `cat`, `head`, `tail`. No write, edit, network, package, test, or build command shall be allowed.
+
+**FR-48a** Prove model runs (FR-57) only shall add `Write`, `Edit` and an unrestricted `Bash` to their allowlist, with their own proof worktree as working directory. The prompt shall forbid changes outside that worktree, edits to existing tests, commits and pushes.
 
 **FR-49** Every model run shall load settings from the project scope only (`--setting-sources project`) so the reviewer's personal hooks, output styles, and prompts do not shape the review.
 
@@ -270,11 +277,29 @@ Acceptance:
 
 **FR-56** A checkout failure (PR lookup, clone, worktree) after some PRs of the group are already checked out shall remove the worktrees created so far, record the error in the trace, and end the session.
 
+### 3.13 Prove pass (opt-in)
+
+**FR-57** The prove pass shall run only when the user asks for it for the run (`--prove`, or the UI checkbox). It shall run after the verify pass, once per finding whose verdict is not REFUTED, concurrently up to the `--parallel` limit, each with a turn cap of `--prove-turns`.
+
+**FR-58** Each prove run shall get its own detached worktree of the finding's PR repo at the PR head under `ws/prove/{id}/{repo}`, and shall be told the path of the developer's clone so it can reuse installed dependencies before installing any. It shall return JSON validated against `PROVE_SCHEMA`: status (reproduced, not-reproduced, could-not-run), test_file, command, reasoning.
+
+**FR-59** The model's claim alone shall never make a finding reproduced. When the model claims a reproduction, the system shall reset the proof worktree to the PR head with a forced checkout (discarding every change except the test file, which it writes back), run the model's command itself with `sh -c` from the worktree root, and read its exit code. A non-zero exit is a reproduction; a zero exit makes the proof not-reproduced.
+
+**FR-60** After a reproduction, the system shall check out the merge base of head and base in the same worktree, write the test back, and run the command again. A zero exit there marks the proof a proven regression (`regression: true`); a non-zero exit marks it `regression: false` (pre-existing, or the test needs code the PR adds); a base that cannot be checked leaves `regression` null.
+
+**FR-61** Each run of the model's command shall be capped at 10 minutes and its whole process group killed at the cap. A timeout, a missing test file, a missing command, a test path outside the worktree, or any error in the prove run shall make the proof could-not-run. No prove failure shall fail the session.
+
+**FR-62** A proof shall never change the finding's verification. It shall be stored in `Finding.proof` and in `proofs/{id}.json`; the test code in it shall be read from disk, not taken from the model's output. Proof worktrees shall be removed after each proof unless the user keeps the workspace.
+
+**FR-63** The GitHub comment of a reproduced finding shall include whether the test also passes on the base commit, the test code, the command, and the tail of the output at the PR head, folded in a details block. Not-reproduced and could-not-run proofs shall add nothing to the comment.
+
 ---
 
 ## 4. Non-functional requirements
 
 **NFR-1 Independence.** Each model run shall start with a fresh context: the prompt, the context document, the diffs, and the checkouts. No builder reasoning, chat history, or earlier model output other than the finding under verification shall be passed in.
+
+**NFR-1a Proof independence.** A prove run shall see the finding without `lanes` and without the verifier's output, so its test is written against the defect, not against an earlier verdict.
 
 **NFR-2 Precision over recall.** The tool shall favor fewer, verified findings. A confidence floor of 50 and a refutation pass are mandatory in the default configuration. (This is a deliberate departure from the asdlc.io pattern's "favor false positives".) Hunt lanes (FR-15) raise recall; the confidence floor and the verify pass still decide what is reported.
 
@@ -316,6 +341,7 @@ Acceptance:
 | suggested_fix | string | may be empty |
 | lanes | string[] | hunt lanes that found it, set by the merge; absent in sessions from before lanes |
 | verification | object | verdict, confidence, reasoning, evidence, severity, failure_scenario; absent when `--no-verify` |
+| proof | object | status, regression, note, test_file, test_code, command, reasoning, head and base runs (exit_code, timed_out, seconds, output tail), base_sha; present only when the prove pass ran |
 | posted_url | string | UI only, set after a successful post |
 
 ### 5.1a Note
@@ -332,7 +358,7 @@ session, label, codebase, created, prs (owner, repo, number, url, title, head_sh
 
 ### 5.3 Trace event (`trace.jsonl`)
 
-ts, phase, kind (info, ok, warn, error, tool, text, verdict, done), msg, and optional tag, cost, turns, id, verdict, done, total, session, label, findings.
+ts, phase, kind (info, ok, warn, error, tool, text, verdict, proof, done), msg, and optional tag, cost, turns, id, verdict, status, regression, done, total, session, label, findings.
 
 ---
 
@@ -355,6 +381,7 @@ Each requirement is verified by one of: **T** automated or manual test on a know
 | FR-43 to FR-47 | D, T | `test/server.test.js` posts without `confirmed` and expects 400; `test/post.test.js` checks the 422-only fallback rule; tick a finding, Post selected, press Stop |
 | FR-48 to FR-50 | T | `test/claude.test.js` checks the allowlist names exact commands; ask the model to run `touch` in a session; expect a permission denial in the result |
 | FR-51 to FR-56 | T | `test/server.test.js` lists sessions beside a corrupt one and posts without the header expecting 403; point `--codebase` at a missing directory; run with `--max-turns 3` and watch the wrap-up resume; kill `claude` during a verify pass |
+| FR-57 to FR-63, FR-48a | T | `test/prove.test.js` runs `proveFinding` against a real git repo with a fake `claude` on PATH: an honest test gives a proven regression, a test that fails everywhere gives `regression: false`, a claimed failure whose command passes gives not-reproduced, a missing `claude` gives could-not-run, the model's edit to the code under test is discarded before the re-run, and the proof worktree is removed; it also checks `decideProof`, the timeout kill, the path escape guard and that only prove runs get write tools. `test/report.test.js` covers the proof ordering, flags, report block and comment |
 | NFR-1 to NFR-7 | I | code and prompt review |
 
 Baseline evidence as of 2026-10-16: the whatfix rrweb chunkification group (7 PRs) produced 5 candidates, 4 confirmed, 1 refuted; the single-PR `psf/requests#7586` run produced PASS with 4 of 4 spec requirements met, then one medium finding after the dependent-project prompt was added.
@@ -365,14 +392,18 @@ Evidence for version 1.3 (2026-12-07): of 18 saved sessions, 10 reported no find
 
 ---
 
+Evidence for version 1.4 (2026-12-07): a live prove run with the real `claude` CLI on a scratch repo whose PR dropped an empty-list guard (`mean([])` became `NaN`) wrote a `node --test` reproduction in 4 turns for $0.26; the tool's re-run failed at the head with `NaN !== 0` and passed at the base, giving a proven regression. A deliberately false finding on the same PR ("negative numbers flip sign") came back not-reproduced in 4 turns for $0.13.
+
 ## 7. Open items
 
 | ID | Item | Status |
 |---|---|---|
 | O-1 | Reconnect a reloaded page to a running session by run id | Open |
-| O-2 | Per-finding `test_requirements` field, as the asdlc.io pattern suggests | Open |
+| O-2 | Per-finding `test_requirements` field, as the asdlc.io pattern suggests | Done in 1.4 as an executable test rather than a description (FR-57 to FR-63) |
 | O-3 | Explicit check of negated spec constraints ("must not") in the hunt prompt | Done in 1.2 (FR-16) |
 | O-4 | Parallel critic lanes (architecture, security, QA) with a merge pass | Done in 1.3 (FR-15, FR-15a, FR-15b): four hunt lanes, merged in code |
 | O-5 | Spec sourced from Jira or Confluence links in the PR body | Rejected; spec must be a PR in the group |
 | O-6 | A second, independent hunt pass when the first returns zero findings, merged before verify | Superseded by O-4: every session now runs independent lanes |
 | O-7 | Pass existing review comments on the PR into the context so the hunt does not repeat them | Open |
+| O-8 | Run the prove pass under Claude Code's bash sandbox, so PR code cannot write outside its worktree | Open |
+| O-9 | Re-run a not-reproduced claim too, so a prover that gave up early is caught by the tool | Open |

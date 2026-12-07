@@ -7,20 +7,13 @@ import { spawnSync } from "node:child_process";
 import { gh, ghEnv } from "./gh.js";
 import { findingComment, verdictOf } from "./report.js";
 import { loadSession } from "./review.js";
+import { prForFinding } from "./parse.js";
+
+export { prForFinding };
 
 /** GitHub answers 422 when the file or line is not part of the diff at that commit. Anything else is a real failure. */
 export function isPositionRejection(stderr) {
   return /HTTP 422|Validation Failed|pull_request_review_thread\.(line|path|diff_hunk)/i.test(String(stderr || ""));
-}
-
-/** The PR a finding belongs to. Matches on repo name, with the owner too when the finding carries one. */
-export function prForFinding(prs, f) {
-  const parts = String(f.repo || "").split("/");
-  const name = parts.pop();
-  const owner = parts.pop();
-  return prs.find((p) => p.repo === name && p.number === f.pr_number && (!owner || p.owner.toLowerCase() === owner.toLowerCase()))
-    || prs.find((p) => p.repo === name && p.number === f.pr_number)
-    || null;
 }
 
 /**

@@ -86,3 +86,18 @@ export const VERIFY_SCHEMA = {
     failure_scenario: { type: "string" },
   },
 };
+
+/**
+ * What the prover returns. It only claims; the tool re-runs `command` itself and decides the final status
+ * (src/prove.js decideProof), so a proof never rests on output the model typed.
+ */
+export const PROVE_SCHEMA = {
+  type: "object",
+  required: ["status", "test_file", "command", "reasoning"],
+  properties: {
+    status: { type: "string", enum: ["reproduced", "not-reproduced", "could-not-run"] },
+    test_file: { type: "string" },
+    command: { type: "string" },
+    reasoning: { type: "string" },
+  },
+};

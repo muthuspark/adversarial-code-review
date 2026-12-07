@@ -2,14 +2,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parsePr, slug } from "./parse.js";
+import { parsePr, slug, prForFinding } from "./parse.js";
 import { HUNT_SCHEMA, VERIFY_SCHEMA } from "./schemas.js";
 import { Emitter } from "./emitter.js";
 import { prView, prDiff } from "./gh.js";
 import { DEFAULT_CODEBASE, expand, listRepos, ensureClone, worktreeForPr, removeWorktree, isCacheClone } from "./checkout.js";
 import { claudeJson } from "./claude.js";
 import { diffStats, renderDiffStats } from "./diffstat.js";
-import { renderReport, sortKey, verdictOf } from "./report.js";
+import { renderReport, sortKey, verdictOf, findingComment } from "./report.js";
+import { proveFinding, proofLine } from "./prove.js";
 import { LANES, laneText, mergeHunts } from "./lanes.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -20,6 +21,7 @@ export const REVIEWS = process.env.ADVREVIEW_OUT || path.join(ROOT, "reviews");
 export const DEFAULTS = {
   codebase: DEFAULT_CODEBASE, model: null, noVerify: false, parallel: 4,
   maxTurns: 200, verifyTurns: 60, keepWorkspace: false, lanes: Object.keys(LANES),
+  prove: false, proveTurns: 80,
 };
 
 function loadPrompt(name, subs) {
@@ -213,6 +215,32 @@ export async function reviewGroup(label, prRefs, opts = {}) {
     });
   }
 
+  // Prove pass (opt-in): one run per surviving finding writes a test, the tool re-runs it at head and base.
+  const proveTargets = o.prove ? findings.filter((f) => verdictOf(f) !== "REFUTED") : [];
+  if (proveTargets.length) {
+    const targets = proveTargets;
+    const groupRefs = group.map((g) => ({ owner: g.owner, repo: g.repo, number: g.pr.number, g }));
+    emit.emit("info", `Prove pass · ${targets.length} finding(s) · runs PR code on this machine`, "prove");
+    let done = 0;
+    await pool(targets, o.parallel, async (f) => {
+      const g = prForFinding(groupRefs, f)?.g;
+      if (!g) {
+        f.proof = { status: "could-not-run", regression: null, note: `no PR in this group matches ${f.repo}#${f.pr_number}`,
+          test_file: "", test_code: "", command: "", reasoning: "", head: null, base: null, base_sha: null };
+      } else {
+        const r = await proveFinding(f, g, {
+          sessionDir, ws, codebase, model: o.model, maxTurns: o.proveTurns, emit, keep: o.keepWorkspace,
+          prompt: (subs) => loadPrompt("prove.md", { CONTEXT_FILE: ctx, WORKSPACE: ws, CODEBASE: codebase, ...subs }),
+        });
+        f.proof = r.proof;
+        cost += r.cost;
+        turns += r.turns;
+      }
+      done += 1;
+      emit.emit("proof", proofLine(f), "prove", { id: f.id, status: f.proof.status, regression: f.proof.regression, done, total: targets.length });
+    });
+  }
+
   const result = {
     session: sessionDir, label, codebase, created: ts,
     prs: group.map((g) => ({ owner: g.owner, repo: g.repo, number: g.pr.number, url: g.pr.url, title: g.pr.title, head_sha: g.pr.headRefOid })),
@@ -226,7 +254,9 @@ export async function reviewGroup(label, prRefs, opts = {}) {
 
   cleanup(group, ws, o.keepWorkspace);
   const live = findings.filter((f) => verdictOf(f) !== "REFUTED").length;
-  emit.emit("done", `Saved ${path.basename(sessionDir)}/report.md · ${live} finding(s) reported · ${notes.length} note(s)`, "done", { session: sessionDir, findings: live });
+  const proven = findings.filter((f) => f.proof?.status === "reproduced").length;
+  const provedNote = o.prove ? ` · ${proven} reproduced by a test` : "";
+  emit.emit("done", `Saved ${path.basename(sessionDir)}/report.md · ${live} finding(s) reported${provedNote} · ${notes.length} note(s)`, "done", { session: sessionDir, findings: live });
   emit.close();
 
   if (!o.quiet) {
@@ -237,7 +267,7 @@ export async function reviewGroup(label, prRefs, opts = {}) {
   return sessionDir;
 }
 
-/** Load a saved session: findings.json, trace.jsonl, report.md. */
+/** Load a saved session: findings.json, trace.jsonl, report.md, and the comment text of each finding. */
 export function loadSession(name) {
   if (!name || name.includes("/") || name.includes("..")) throw new Error(`bad session name: ${name}`);
   const d = path.join(REVIEWS, name);
@@ -252,7 +282,10 @@ export function loadSession(name) {
     }
   }
   const rm = path.join(d, "report.md");
-  return { findings, trace, report_md: fs.existsSync(rm) ? fs.readFileSync(rm, "utf8") : "" };
+  // The GitHub comment for each finding, rendered here so the UI never keeps its own copy of findingComment.
+  const comments = {};
+  for (const f of findings.findings ?? []) { try { comments[f.id] = findingComment(f); } catch { /* old or odd shape */ } }
+  return { findings, trace, report_md: fs.existsSync(rm) ? fs.readFileSync(rm, "utf8") : "", comments };
 }
 
 /** Past sessions, newest first. A session whose findings.json is unreadable or malformed is skipped, never fatal. */

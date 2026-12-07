@@ -27,7 +27,13 @@ Options for review:
                        ${Object.keys(LANES).join(", ")}
   --max-turns N        turn cap per hunt lane (default ${DEFAULTS.maxTurns})
   --verify-turns N     verify pass turn cap (default ${DEFAULTS.verifyTurns})
-  --keep-workspace     keep repo worktrees under the session dir
+  --prove              after verify, prove each surviving finding by execution: a model run writes one
+                       test that drives the failure scenario, then advreview re-runs that test itself at
+                       the PR head and at the commit the PR branched from. A finding whose test fails at
+                       head and passes at base is a PROVEN REGRESSION and ranks first. This runs PR code
+                       and its tests on this machine; use it only on PRs whose code you would run anyway.
+  --prove-turns N      prove run turn cap (default ${DEFAULTS.proveTurns})
+  --keep-workspace     keep repo worktrees under the session dir (and the proof worktrees under ws/prove)
 `;
 
 /** A flag that must be a whole number of at least one. NaN would silently disable the verify pool. */
@@ -57,6 +63,7 @@ async function main() {
         input: { type: "string", short: "i" }, codebase: { type: "string" }, model: { type: "string" },
         "no-verify": { type: "boolean" }, parallel: { type: "string" }, "max-turns": { type: "string" },
         "verify-turns": { type: "string" }, "keep-workspace": { type: "boolean" }, lanes: { type: "string" },
+        prove: { type: "boolean" }, "prove-turns": { type: "string" },
       },
     });
     const lanes = parseLanes(values.lanes);
@@ -70,7 +77,8 @@ async function main() {
       parallel: intFlag("parallel", values.parallel, DEFAULTS.parallel),
       maxTurns: intFlag("max-turns", values["max-turns"], DEFAULTS.maxTurns),
       verifyTurns: intFlag("verify-turns", values["verify-turns"], DEFAULTS.verifyTurns),
-      keepWorkspace: !!values["keep-workspace"], lanes,
+      keepWorkspace: !!values["keep-workspace"], lanes, prove: !!values.prove,
+      proveTurns: intFlag("prove-turns", values["prove-turns"], DEFAULTS.proveTurns),
     });
     return;
   }

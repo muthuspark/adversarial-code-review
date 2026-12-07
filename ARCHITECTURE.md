@@ -29,9 +29,10 @@ flowchart LR
         HP[Hunt lanes\ncontracts · behavior ·\nstate · tests-spec\nin parallel]
         MG[Lane merge\nsrc/lanes.js, pure]
         VP[Verify pass\nN parallel]
+        PV[Prove pass, opt-in\nsrc/prove.js\nmodel writes a test,\ntool re-runs it at head and base]
         RP[Report renderer]
         PO[Poster\ninteractive y/n/e/q]
-        CLI --> GP --> CO --> DS --> HP --> MG --> VP --> RP
+        CLI --> GP --> CO --> DS --> HP --> MG --> VP --> PV --> RP
         CLI --> PO
     end
 
@@ -55,14 +56,20 @@ flowchart LR
     CO -->|context.md, *.diff, ws/ worktrees| SS
     HP --> CL
     VP --> CL
+    PV --> CL
+    PV -->|worktree add ws/prove/id, forced checkout of head and merge base| GIT
+    PV -->|sh -c command, at head and base| SH[sh\nthe prover's test command]
+    PV -->|proofs/id.json, proofs/id-test| SS
     HP -.reads.-> PR
     VP -.reads.-> PR
+    PV -.reads.-> PR
     CL -->|Read / Grep / Glob / git log,diff,blame| SS
     CL -->|Grep consumers in\ndependent repos| LR
     HP -->|hunt-lanes/*.json| SS
     MG -->|hunt.json| SS
     HP --> EM
     VP --> EM
+    PV --> EM
     EM -->|trace.jsonl| SS
     EM -.events.-> WEB
     RP -->|findings.json, report.md| SS
@@ -77,9 +84,14 @@ Key boundaries:
 - `claude -p` sees the session dir, the PR worktrees, and the whole codebase
   root (`--add-dir`). PR repos are read from their worktree; every other repo
   under the root is a dependent project at the developer's current checkout,
-  searched for consumers of what the PRs change. Its tools are
-  always read-only (`Read`, `Grep`, `Glob`, `Agent`, and
-  `git log/diff/show/blame`). It never runs tests or builds.
+  searched for consumers of what the PRs change. In the hunt and verify
+  passes its tools are read-only (`Read`, `Grep`, `Glob`, `Agent`, and
+  `git log/diff/show/blame`); those passes never run tests or builds.
+- The prove pass is the one exception, and only with `--prove` (UI: "Prove
+  findings"). Its model run gets `PROVE_TOOLS` (`Read`, `Grep`, `Glob`,
+  `Write`, `Edit`, `Bash`) with its own throwaway worktree as `cwd`, and the
+  tool itself runs the prover's test command with `sh -c`. This executes PR
+  code with the reviewer's user permissions.
 - `claude -p` runs with `--setting-sources project`, so the reviewer's own
   user-level hooks and prompts do not leak into the review.
 - The poster is a separate subcommand. It reads a saved session and asks
@@ -139,6 +151,27 @@ sequenceDiagram
         end
     end
 
+    opt prove flag set (--prove)
+        rect rgb(235,250,235)
+            note over A,C: Prove pass (one run per finding verify did not refute, parallel up to the --parallel limit)
+            par for each non-refuted finding
+                A->>G: worktree add --detach ws/prove/<id>/<repo> <head sha>
+                A->>C: prompts/prove.md + finding without lanes[] + PROVE_SCHEMA, tools PROVE_TOOLS, cwd = proof worktree
+                C->>C: find the runner, link deps from the local clone, write one test, run it
+                C-->>A: claim: status, test_file, command, reasoning
+                opt claim is reproduced and the test file exists
+                    A->>G: checkout --force --detach <head sha> (drops anything else the prover changed), rewrite test
+                    A->>A: sh -c command at the PR head (10 min cap)
+                    opt it failed
+                        A->>G: merge-base head base, checkout --force --detach <merge base>, rewrite test
+                        A->>A: sh -c command at the base commit
+                    end
+                end
+                A->>A: decideProof(claim, head run, base run), save proofs/<id>.json and the test, remove the proof worktree
+            end
+        end
+    end
+
     A->>A: sort, save findings.json (findings, notes, cost) + report.md, remove worktrees
     A-->>H: terminal report
 
@@ -158,7 +191,9 @@ sequenceDiagram
 The same verify pass can also hit its turn cap; it gets the same one-shot
 wrap-up. If the wrap-up still returns nothing, that hunt lane is dropped with a
 warning, and a verify failure keeps its finding as UNCERTAIN. The session
-fails only when every hunt lane fails.
+fails only when every hunt lane fails. A prove run never fails the session:
+any error (worktree, model, missing test, timeout) becomes a `could-not-run`
+proof and the finding keeps its verify verdict.
 
 ## 3. Finding lifecycle
 
@@ -178,6 +213,17 @@ stateDiagram-v2
     Confirmed --> Reported
     Uncertain --> Reported
     Unverified --> Reported
+    Confirmed --> Proving: prove flag set
+    Uncertain --> Proving: prove flag set
+    Unverified --> Proving: prove flag set
+    Proving --> ProvenRegression: tool re-run fails at head,\npasses at merge base
+    Proving --> Reproduced: tool re-run fails at head\nand at base, or base not checked
+    Proving --> NotReproduced: prover's test passed, or the\ntool's re-run passed at head
+    Proving --> CouldNotRun: no runner, no test file,\nno command, timeout, error
+    ProvenRegression --> Reported: ranked first,\ncomment carries the test
+    Reproduced --> Reported: ranked next,\ncomment carries the test
+    NotReproduced --> Reported: NOT REPRODUCED flag
+    CouldNotRun --> Reported: keeps its verify verdict
     Refuted --> Footer: listed under "Refuted", not posted
 
     Reported --> Posted: human answers y in post
@@ -195,9 +241,21 @@ confidence, then the longer evidence. Findings from the same lane are never
 merged with each other. The verifier never sees `lanes[]`, so agreement
 between lanes cannot sway its verdict.
 
-`sortKey` orders by verdict, then severity, then the number of lanes that
-found the finding (more first), then confidence. A finding found by more than
+`sortKey` puts refuted findings last, then orders by proof (`proofRank`:
+proven regression 0, other reproduction 1, everything else 2), then verdict,
+then severity, then the number of lanes that found the finding (more first),
+then confidence. A proven regression outranks a CONFIRMED finding without a
+proof, even when the verifier said UNCERTAIN: a test the tool ran itself is
+stronger evidence than two readers. A finding found by more than
 one lane carries an `N LANES` flag in the report and the UI.
+
+A proof never changes `verification`. The verdict a reader gave stays what it
+was; the proof sits beside it in `Finding.proof`. The model's claim alone
+never makes a proof: `decideProof` reads the exit codes of the tool's own
+re-runs. A claimed failure whose command passes at the PR head becomes
+`not-reproduced`. Anything the prover changed besides its test file is
+discarded by `git checkout --force` before the re-run, so a prover cannot
+make a test fail by editing the code under test.
 
 Severity can change on `Confirmed`: the verifier may correct the hunt pass's
 severity and rewrite the failure scenario with a more precise one.
@@ -241,8 +299,9 @@ The session directory is named `reviews/<timestamp>-<label-slug>/`, or
 ## 5. Data shapes
 
 Class diagram of the JSON that flows between the passes and into the report.
-These mirror `HUNT_SCHEMA` and `VERIFY_SCHEMA` in `src/schemas.js`, which
-`claude -p` enforces through `--json-schema`.
+These mirror `HUNT_SCHEMA`, `VERIFY_SCHEMA` and `PROVE_SCHEMA` (`ProveClaim`)
+in `src/schemas.js`, which `claude -p` enforces through `--json-schema`.
+`Proof` and `ShellRun` are built by `src/prove.js`, not by a model.
 
 ```mermaid
 classDiagram
@@ -288,6 +347,31 @@ classDiagram
         suggested_fix: string
         lanes: string[]  hunt lanes that found it, added by mergeHunts
         verification: Verification
+        proof: Proof  only with the prove flag
+    }
+    class ProveClaim {
+        status: reproduced | not-reproduced | could-not-run
+        test_file: string  relative to the proof worktree
+        command: string  run with sh -c from the worktree root
+        reasoning: string
+    }
+    class Proof {
+        status: reproduced | not-reproduced | could-not-run
+        regression: bool | null  true = fails at head, passes at base
+        note: string  why decideProof chose the status
+        test_file: string
+        test_code: string  read from disk, not from the model
+        command: string
+        reasoning: string  the prover's
+        head: ShellRun | null
+        base: ShellRun | null
+        base_sha: string | null  merge base the base run used
+    }
+    class ShellRun {
+        exit_code: int | null
+        timed_out: bool
+        seconds: number
+        output: string  last 60 lines, ANSI stripped
     }
     class Verification {
         verdict: CONFIRMED | REFUTED | UNCERTAIN
@@ -323,6 +407,9 @@ classDiagram
     HuntResult *-- Finding
     HuntResult *-- Note
     Finding o-- Verification
+    Finding o-- Proof
+    Proof o-- ShellRun
+    ProveClaim ..> Proof : decideProof
     SessionResult *-- Note
     SessionResult *-- PrRef
     SessionResult *-- LaneRun
@@ -330,10 +417,10 @@ classDiagram
 ```
 
 `head_sha` on `PrRef` is what the poster uses as `commit_id`, so comments
-land on the exact commit that was reviewed. `notes`, `cost_usd`, `turns`, `lanes` and
-`Finding.lanes` are additions; a `findings.json` written before them still loads, and the
-report and UI treat a missing `notes` as empty and a finding without `lanes`
-as found by one lane. With several lanes, `summary` and `cross_pr_notes` are
+land on the exact commit that was reviewed. `notes`, `cost_usd`, `turns`, `lanes`,
+`Finding.lanes` and `Finding.proof` are additions; a `findings.json` written before them still loads, and the
+report and UI treat a missing `notes` as empty, a finding without `lanes`
+as found by one lane, and a finding without `proof` as not proved. With several lanes, `summary` and `cross_pr_notes` are
 each lane's text joined, each paragraph prefixed with `[lane]`. The spec table
 comes from the `tests-spec` lane when it has requirements, else from the lane
 with the most requirements.
@@ -347,18 +434,23 @@ flowchart TD
     BIN --> SRV[src/server.js\nHTTP + SSE]
     SRV --> REV
     SRV --> POST
-    SRV --> PARSE[src/parse.js]
+    SRV --> PARSE[src/parse.js\nparsePr, parseGroups, prForFinding]
+    POST --> PARSE
     BIN --> PARSE
     REV --> PARSE
     REV --> SCH[src/schemas.js]
     REV --> EMIT[src/emitter.js\nEmitter, toolSummary]
     REV --> GH[src/gh.js\nghEnv, prView, prDiff]
-    REV --> CO[src/checkout.js\nlistRepos, ensureClone, worktreeForPr]
+    REV --> CO[src/checkout.js\nlistRepos, ensureClone, worktreeForPr,\naddWorktree, mergeBase, forceCheckout]
     REV --> DS[src/diffstat.js\ndiffStats, renderDiffStats]
     REV --> CL[src/claude.js\nclaudeJson, classifyEvent]
     REV --> LN[src/lanes.js\nLANES, laneText, parseLanes, mergeHunts]
     BIN --> LN
-    REV --> REP[src/report.js\nrenderReport, sortKey, findingComment]
+    REV --> REP[src/report.js\nrenderReport, sortKey, proofRank, findingComment, proofComment]
+    REV --> PV[src/prove.js\nproveFinding, decideProof, runShell]
+    PV --> CO
+    PV --> CL
+    PV --> SCH
     POST --> REP
     POST --> GH
     CO --> GH
@@ -370,9 +462,14 @@ is the only module that runs `gh`; `src/post.js` is the only module that
 writes to GitHub. `src/diffstat.js` is pure: it reads a diff string and
 returns counts, so every number about the diff in `context.md` comes from
 code, not from the model. `src/lanes.js` is pure too: it holds the lane focus
-texts and merges lane results without calling any tool.
+texts and merges lane results without calling any tool. `src/prove.js` is
+the only module that runs a command the model wrote (`runShell`), and only
+when `--prove` is set; `decideProof` in it is pure. `prForFinding` lives in
+`src/parse.js` so the prove pass and the poster match a finding to its PR the
+same way; `src/post.js` re-exports it.
 
-`claudeJson` returns `{data, cost, turns}`. When a run ends at its turn cap
+`claudeJson` takes a `tools` allowlist, `READ_ONLY_TOOLS` unless the caller is
+the prove pass, and returns `{data, cost, turns}`. When a run ends at its turn cap
 with no structured output, it resumes the same session once with a short
 wrap-up prompt (`WRAP_UP_TURNS` turns) before giving up.
 
@@ -387,9 +484,11 @@ reviews/20261015-181610-screen-management/
 ├── hunt-lanes/<lane>.json          raw output of each hunt lane that returned a result
 ├── hunt.json                       merged hunt output with lanes[] per finding (survives a failed verify)
 ├── trace.jsonl                     one event per line: ts, phase, kind, msg (tool calls, notes, verdicts)
-├── findings.json                   hunt + verification, sorted; notes; total cost and turns; input to `post`
+├── proofs/<id>.json                --prove only: the Proof of each finding (claim, test code, head and base runs)
+├── proofs/<id>-<test file name>    --prove only: the test the prover wrote, when it wrote one
+├── findings.json                   hunt + verification + proof, sorted; notes; total cost and turns; input to `post`
 ├── report.md                       the terminal report, plain text
-└── ws/                             worktrees; removed unless --keep-workspace
+└── ws/                             worktrees, and ws/prove/<id>/<repo> proof worktrees; removed unless --keep-workspace
 ```
 
 ## 8. Web UI
@@ -409,18 +508,18 @@ sequenceDiagram
     B->>S: GET /api/parse?text=
     S-->>B: groups preview
     H->>B: click Review
-    B->>S: POST /api/review {text}
+    B->>S: POST /api/review {text, codebase, prove}
     S->>S: startRun: async task, one group
     S-->>B: {id, groups[]}
     B->>S: GET /api/events?id= (EventSource)
     loop group
         S->>R: reviewGroup(label, prs, {sink, quiet})
-        R-->>S: Emitter events (checkout, tool, text, verdict, done)
+        R-->>S: Emitter events (checkout, tool, text, verdict, proof, done)
         S-->>B: SSE data: {group, phase, kind, msg}
         R-->>S: session dir
         S-->>B: SSE status done {session, findings}
         B->>S: GET /api/session?name=
-        S-->>B: findings.json + trace.jsonl + report.md
+        S-->>B: findings.json + trace.jsonl + report.md + comments{id: findingComment}
     end
     S-->>B: SSE run_done
 
@@ -443,11 +542,11 @@ Endpoints:
 | GET | `/` | the page |
 | GET | `/api/config?codebase=` | default codebase root, or whether a given one exists and how many repos it holds |
 | GET | `/api/parse?text=` | preview of the group parsed from pasted text |
-| POST | `/api/review` | start a run; body `{text, codebase}` |
+| POST | `/api/review` | start a run; body `{text, codebase, prove}`; `prove: true` runs the prove pass |
 | GET | `/api/run?id=` | run status |
 | GET | `/api/events?id=` | SSE stream of trace events; ends with `run_done` |
 | GET | `/api/sessions` | past sessions on disk, newest first |
-| GET | `/api/session?name=` | one session: findings, trace, report.md |
+| GET | `/api/session?name=` | one session: findings, trace, report.md, and `comments`, the GitHub comment text of each finding rendered by `findingComment` |
 | POST | `/api/post` | post one finding; refused without `confirmed: true` |
 
 Every POST must carry the header `x-advreview: 1`, which the page adds to its
@@ -456,16 +555,23 @@ preflight, and this server never answers one, so a page on another site
 cannot start a review or post a comment through the reviewer's local server.
 A POST without the header gets 403.
 
-The report pane renders, in order: codebase root, PR links, summary, cross-PR
-check, spec table, findings (live, then refuted, with an `N LANES` flag on findings
-several lanes found), notes, the lanes that ran with the raw and merged
+The input pane has a "Prove findings" checkbox, off on every page load, that
+sends `prove: true`. The report pane renders, in order: codebase root, PR
+links, the status line (with proven, reproduced and not-reproduced counts when
+proofs ran), summary, cross-PR check, spec table, findings (live, then
+refuted, with an `N LANES` flag on findings several lanes found, a `PROVEN
+REGRESSION`, `REPRODUCED` or `NOT REPRODUCED` flag, and a proof block with the
+command, exit codes, output tail and the test), notes, the lanes that ran with the raw and merged
 candidate counts, and the total model cost and turns. Tool events from a
 lane show its tag, for example `[hunt state]`, so interleaved lanes stay
-readable in the trace pane.
+readable in the trace pane. The post dialog fills its comment from the
+session's `comments`, so the UI and `advreview post` send the same text,
+reproduction included.
 
 Trace event kinds: `info`, `ok`, `warn`, `error`, `tool`, `text`, `verdict`,
-`done`, plus server-only `status` and `run_done`. Phases: `checkout`, `hunt`,
-`verify`, `done`.
+`proof` (with `id`, `status`, `regression`, `done`, `total`), `done`, plus
+server-only `status` and `run_done`. Phases: `checkout`, `hunt`, `verify`,
+`prove`, `done`.
 
 ## 9. Why these choices
 
@@ -496,9 +602,24 @@ Trace event kinds: `info`, `ok`, `warn`, `error`, `tool`, `text`, `verdict`,
   PR that touches one repo can still break a consumer in another, and that
   consumer has no PR to review. Worktrees keep the reviewer's own branch and
   working tree untouched.
-- **Read-only reviewer.** No shell beyond read-only git. Reviewing never
-  executes PR code on the reviewer's machine. Spec comes from a spec PR in the
-  group, not a side channel.
+- **Read-only reviewer by default.** Hunt and verify get no shell beyond
+  read-only git. Without `--prove`, reviewing never executes PR code on the
+  reviewer's machine. Spec comes from a spec PR in the group, not a side
+  channel.
+- **Proof by execution, opt-in.** Two readers can agree and both be wrong,
+  and a PR author can argue with a reading. Nobody argues with a test that
+  fails at the head and passes at the base. The prove pass trades the
+  read-only guarantee for that, so it is off unless the reviewer asks, per
+  run, and the UI checkbox is never remembered. Three rules keep the proof
+  honest. The model only claims; the tool re-runs the command and reads the
+  exit code itself. Before the re-run, `git checkout --force` puts the
+  worktree back at the exact head, so the only change that survives is the
+  test file. And the base run separates "the PR broke it" from "it was
+  already broken" or "the test only fails because it needs PR code", so a test
+  that fails everywhere is never shown as a proven regression. Each proof
+  gets its own worktree, so parallel provers cannot see each other's files. A
+  proof that cannot run costs nothing but its turns: the finding keeps its
+  verify verdict.
 - **Node package, zero dependencies.** Runs with the Node already on a
   developer's machine. Nothing to install behind a corporate proxy, no lock
   file to audit, no build step.

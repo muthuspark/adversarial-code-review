@@ -11,6 +11,12 @@ export const READ_ONLY_TOOLS = [
   "Bash(ls)", "Bash(ls *)", "Bash(wc *)", "Bash(cat *)", "Bash(head *)", "Bash(tail *)",
 ];
 
+/**
+ * Tools for the opt-in prove pass (--prove) only. The prover writes a test into its own worktree and runs it,
+ * so it needs a shell and file writes. Every other run keeps READ_ONLY_TOOLS.
+ */
+export const PROVE_TOOLS = ["Read", "Grep", "Glob", "Write", "Edit", "Bash"];
+
 /** Turns the model must not exceed when asked to wrap up after hitting the turn cap. */
 export const WRAP_UP_TURNS = 8;
 const WRAP_UP_PROMPT = "You have used every exploration turn you were given. Stop reading and return the structured result now, " +
@@ -35,12 +41,13 @@ export function classifyEvent(ev) {
   return out;
 }
 
-function baseArgs(o) {
+/** The claude -p flags shared by a first run and its wrap-up resume. Exported for tests. */
+export function baseArgs(o) {
   const args = [
     "--output-format", "stream-json", "--verbose",
     "--json-schema", JSON.stringify(o.schema),
     "--permission-mode", "dontAsk",
-    "--allowedTools", ...READ_ONLY_TOOLS,
+    "--allowedTools", ...(o.tools ?? READ_ONLY_TOOLS),
     "--setting-sources", "project",
   ];
   for (const d of o.addDirs ?? []) args.push("--add-dir", d);
@@ -81,7 +88,8 @@ function runOnce(args, o) {
 /**
  * Run claude -p and return {data, cost, turns}. If the run hits its turn cap without a structured result,
  * the same session is resumed once with a short wrap-up prompt so completed work is not lost.
- * @param {object} o  prompt, schema, cwd, addDirs, model, maxTurns, tag, emit (Emitter), phase
+ * @param {object} o  prompt, schema, cwd, addDirs, model, maxTurns, tag, emit (Emitter), phase, and tools
+ *   (the allowlist; READ_ONLY_TOOLS unless the caller is the prove pass)
  */
 export async function claudeJson(o) {
   const { prompt, maxTurns, tag, emit, phase = "" } = o;
