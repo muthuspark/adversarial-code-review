@@ -164,7 +164,11 @@ Acceptance:
 
 ### 3.4 Hunt pass
 
-**FR-15** The system shall run exactly one hunt pass per group, covering all PRs in one model context.
+**FR-15** The system shall run the hunt pass as parallel lanes (default four: contracts, behavior, state, tests-spec). Each lane is one model run that covers all PRs of the group in one context and is told which process steps and regression classes it owns. `--lanes single` shall run one lane that owns everything. Together, the lanes shall own every step in FR-16 and every class in FR-18.
+
+**FR-15a** The system shall merge lane results in code, without a model call. Findings from different lanes on the same repo, PR and file, within 3 lines or with at least half their title words shared, shall collapse into one, keeping the higher severity, then higher confidence. Each merged finding shall record the lanes that found it in `lanes`. Notes with the same kind and location shall collapse into the longest. The spec table shall come from the tests-spec lane when it has requirements.
+
+**FR-15b** A failed lane shall be dropped with a warning in the trace. The session shall fail (FR-51) only when every lane fails.
 
 **FR-16** The hunt pass shall instruct the model to: read every diff in full; find every caller and consumer of each changed symbol in the full checkouts; check contracts between PRs in the group and the effect of deploying them in any order or alone; grep the whole codebase root for consumers of each changed public contract and report consumers in dependent projects; list every path that reaches a changed shared function and compare it with the scope the PR body states; extract spec requirements and mark each met, partial, missing, or contradicted, treating a requirement whose change also lands outside its stated scope as partial and demanding evidence for negated requirements; treat PR-body statements about testing or verification as claims that only code, tests, or history in the checkout can back; quote the tool-computed diff statistics rather than recount; attempt to refute each candidate before reporting it.
 
@@ -176,11 +180,11 @@ Acceptance:
 
 **FR-19a** Notes are observations below the reporting bar: a suspected defect under 50% confidence, a behavior change the PR's docs or body do not state, a PR-body claim the model could not back from the checkout, a pre-existing defect on the changed path, or a change that reaches paths the PR body does not mention. Notes shall not go through the verify pass and shall never be posted to GitHub.
 
-**FR-20** The system shall save the raw hunt output to `hunt.json` before the verify pass starts, so a failed verify pass cannot lose it.
+**FR-20** The system shall save each lane's raw output to `hunt-lanes/{lane}.json` and the merged hunt output to `hunt.json` before the verify pass starts, so a failed verify pass cannot lose them.
 
 ### 3.5 Verify pass
 
-**FR-21** The system shall run one verify pass per candidate finding, each in a fresh model context, with the same read access as the hunt pass.
+**FR-21** The system shall run one verify pass per merged candidate finding, each in a fresh model context, with the same read access as the hunt pass. The finding passed to the verifier shall not include `lanes`.
 
 **FR-22** The verify pass shall instruct the model to re-read the cited code and its callers, look for guards, tests, unreachable states, and pre-existing behavior that refute the finding, and trace one concrete path that confirms it. For findings with `affected_repos`, it shall open the consumer in the dependent project and confirm the call.
 
@@ -196,11 +200,11 @@ Acceptance:
 
 ### 3.6 Findings and report
 
-**FR-28** The system shall order findings by verdict (CONFIRMED, UNCERTAIN, REFUTED), then severity (critical, high, medium), then confidence descending.
+**FR-28** The system shall order findings by verdict (CONFIRMED, UNCERTAIN, REFUTED), then severity (critical, high, medium), then number of lanes that found the finding descending, then confidence descending.
 
-**FR-29** The report shall contain: the PR list with links; the summary; cross-PR notes when present; spec compliance with each requirement's status and evidence for non-met ones; each non-refuted finding with severity, verdict and confidence, title, repo and PR, file and line, category, problem, failure scenario, evidence, suggested fix, and flags CROSS-PR, SPEC-GAP, and AFFECTS {repo}; refuted findings in a separate footer with the verifier's reasoning; the notes, each with kind, location and text, under a heading that says they are below the bar and not posted; and the total model cost and turn count of the session.
+**FR-29** The report shall contain: the PR list with links; the summary; cross-PR notes when present; spec compliance with each requirement's status and evidence for non-met ones; each non-refuted finding with severity, verdict and confidence, title, repo and PR, file and line, category, problem, failure scenario, evidence, suggested fix, and flags CROSS-PR, SPEC-GAP, AFFECTS {repo}, and {N} LANES when more than one lane found it; refuted findings in a separate footer with the verifier's reasoning; the notes, each with kind, location and text, under a heading that says they are below the bar and not posted; the lanes that ran, any that failed, and the raw and merged candidate counts; and the total model cost and turn count of the session.
 
-**FR-30** The system shall write `findings.json` (full structured result), `report.md` (plain text report), `trace.jsonl` (one event per line), `context.md`, `hunt.json`, and the diff files into `reviews/{timestamp}[-{label}]/`.
+**FR-30** The system shall write `findings.json` (full structured result), `report.md` (plain text report), `trace.jsonl` (one event per line), `context.md`, `hunt.json`, `hunt-lanes/{lane}.json`, and the diff files into `reviews/{timestamp}[-{label}]/`.
 
 **FR-31** When no finding survives, the report shall say PASS and show the spec table.
 
@@ -216,7 +220,7 @@ Acceptance:
 
 **FR-35** `advreview review <refs...> | --input FILE | --input -` shall run a session and print the report with ANSI colors when attached to a terminal.
 
-**FR-36** `review` shall accept `--codebase`, `--model`, `--no-verify`, `--parallel`, `--max-turns`, `--verify-turns`, `--keep-workspace`. `--parallel`, `--max-turns`, `--verify-turns` and the `serve` port shall be rejected with a clear error unless they are whole numbers of at least one, before any network call.
+**FR-36** `review` shall accept `--codebase`, `--model`, `--no-verify`, `--parallel`, `--max-turns` (per lane), `--verify-turns`, `--keep-workspace`, `--lanes` (all, single, or a comma list of lane names; an unknown or repeated name is rejected before any network call). `--parallel`, `--max-turns`, `--verify-turns` and the `serve` port shall be rejected with a clear error unless they are whole numbers of at least one, before any network call.
 
 **FR-37** `advreview post <session-dir>` shall walk the non-refuted findings and, for each, show the comment and accept `y` (post), `n` (skip), `e` (edit in `$EDITOR` then re-ask), `q` (stop).
 
@@ -272,7 +276,7 @@ Acceptance:
 
 **NFR-1 Independence.** Each model run shall start with a fresh context: the prompt, the context document, the diffs, and the checkouts. No builder reasoning, chat history, or earlier model output other than the finding under verification shall be passed in.
 
-**NFR-2 Precision over recall.** The tool shall favor fewer, verified findings. A confidence floor of 50 and a refutation pass are mandatory in the default configuration. (This is a deliberate departure from the asdlc.io pattern's "favor false positives".)
+**NFR-2 Precision over recall.** The tool shall favor fewer, verified findings. A confidence floor of 50 and a refutation pass are mandatory in the default configuration. (This is a deliberate departure from the asdlc.io pattern's "favor false positives".) Hunt lanes (FR-15) raise recall; the confidence floor and the verify pass still decide what is reported.
 
 **NFR-3 Performance.** A group of 6 to 7 PRs totalling about 15,000 changed lines should complete in 30 minutes or less on a subscription account with default settings. The trace should show the first tool call within 20 seconds of the hunt starting.
 
@@ -310,6 +314,7 @@ Acceptance:
 | spec_gap | bool | finding is a spec requirement the PR fails |
 | affected_repos | string[] | directory names under the codebase root with a broken consumer and no PR in the group |
 | suggested_fix | string | may be empty |
+| lanes | string[] | hunt lanes that found it, set by the merge; absent in sessions from before lanes |
 | verification | object | verdict, confidence, reasoning, evidence, severity, failure_scenario; absent when `--no-verify` |
 | posted_url | string | UI only, set after a successful post |
 
@@ -323,7 +328,7 @@ Acceptance:
 
 ### 5.2 Session result (`findings.json`)
 
-session, label, codebase, created, prs (owner, repo, number, url, title, head_sha), summary, spec, cross_pr_notes, findings (sorted), notes, cost_usd (sum over every model run, two decimals), turns (sum over every model run). Readers treat a missing `notes` as empty and a missing `cost_usd` as unknown, so older sessions still load.
+session, label, codebase, created, prs (owner, repo, number, url, title, head_sha), summary, spec, cross_pr_notes, lanes (ran, ok, raw_findings), findings (sorted), notes, cost_usd (sum over every model run, two decimals), turns (sum over every model run). Readers treat a missing `lanes` as a single-run hunt, a missing `notes` as empty and a missing `cost_usd` as unknown, so older sessions still load.
 
 ### 5.3 Trace event (`trace.jsonl`)
 
@@ -340,6 +345,7 @@ Each requirement is verified by one of: **T** automated or manual test on a know
 | FR-1 to FR-4 | T | `npm test` runs `test/parse.test.js` against a paste with mixed forms, blank lines, and a label |
 | FR-5 to FR-11 | T, I | `test/review.test.js` covers repo lookup by origin; run against a repo present under the root and one absent; inspect `git worktree list` before and after |
 | FR-12 to FR-14 | T, I | `test/review.test.js` and `test/diffstat.test.js` check `context.md` content and the diff counts; confirm `--add-dir` arguments |
+| FR-15a, FR-15b, FR-28 | T | `test/lanes.test.js` covers duplicate collapse, same-lane separation, spec pick and note dedupe; `test/report.test.js` covers the lane tie-break and flag; `test/cli.test.js` rejects an unknown `--lanes` name |
 | FR-15 to FR-20 | T, I | run on `psf/requests#7586` (expect PASS) and `psf/requests#7415` (expect the history-pickle regression); inspect `hunt.json` |
 | FR-21 to FR-27 | T | run on a group with a known false positive (`psf/requests#7520 + #7415` produced one refuted finding) |
 | FR-28 to FR-31 | T, I | `test/report.test.js` covers ordering, flags, notes, cost and the refuted footer; compare `report.md` to `findings.json` |
@@ -355,6 +361,8 @@ Baseline evidence as of 2026-10-16: the whatfix rrweb chunkification group (7 PR
 
 Evidence for version 1.2 (2026-10-23): a hand check of the `whatfix-analytics-api#364` + `product-analytics#100` session found the report correct on every defect claim but wrong on a file count it had made up (25 stated, 39 real), silent on a behavior change outside the PR body's stated scope, and accepting of a test claim it had not checked. FR-12, FR-16, FR-19a and FR-29 are the response.
 
+Evidence for version 1.3 (2026-12-07): of 18 saved sessions, 10 reported no finding. The 7 that record turns used 6 to 103 turns in total, hunt and verify together, against a 200-turn cap for the hunt alone; a 22-file, 626-line PR got a 14-turn hunt. The verify pass confirmed 20 of 24 candidates. The hunt stops early and precision is not the gap, so FR-15 splits the hunt into parallel lanes.
+
 ---
 
 ## 7. Open items
@@ -364,7 +372,7 @@ Evidence for version 1.2 (2026-10-23): a hand check of the `whatfix-analytics-ap
 | O-1 | Reconnect a reloaded page to a running session by run id | Open |
 | O-2 | Per-finding `test_requirements` field, as the asdlc.io pattern suggests | Open |
 | O-3 | Explicit check of negated spec constraints ("must not") in the hunt prompt | Done in 1.2 (FR-16) |
-| O-4 | Parallel critic lanes (architecture, security, QA) with a merge pass | Deferred until single-pass misses are observed |
+| O-4 | Parallel critic lanes (architecture, security, QA) with a merge pass | Done in 1.3 (FR-15, FR-15a, FR-15b): four hunt lanes, merged in code |
 | O-5 | Spec sourced from Jira or Confluence links in the PR body | Rejected; spec must be a PR in the group |
-| O-6 | A second, independent hunt pass when the first returns zero findings, merged before verify | Open; the notes channel is the cheaper first step |
+| O-6 | A second, independent hunt pass when the first returns zero findings, merged before verify | Superseded by O-4: every session now runs independent lanes |
 | O-7 | Pass existing review comments on the PR into the context so the hunt does not repeat them | Open |

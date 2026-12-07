@@ -10,6 +10,7 @@ import { DEFAULT_CODEBASE, expand, listRepos, ensureClone, worktreeForPr, remove
 import { claudeJson } from "./claude.js";
 import { diffStats, renderDiffStats } from "./diffstat.js";
 import { renderReport, sortKey, verdictOf } from "./report.js";
+import { LANES, laneText, mergeHunts } from "./lanes.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(HERE, "..");
@@ -18,7 +19,7 @@ export const REVIEWS = process.env.ADVREVIEW_OUT || path.join(ROOT, "reviews");
 
 export const DEFAULTS = {
   codebase: DEFAULT_CODEBASE, model: null, noVerify: false, parallel: 4,
-  maxTurns: 200, verifyTurns: 60, keepWorkspace: false,
+  maxTurns: 200, verifyTurns: 60, keepWorkspace: false, lanes: Object.keys(LANES),
 };
 
 function loadPrompt(name, subs) {
@@ -74,6 +75,12 @@ function cleanup(group, ws, keep) {
   if (keep) return;
   for (const g of group) removeWorktree(g.clone, g.worktree);
   fs.rmSync(ws, { recursive: true, force: true });
+}
+
+/** The finding as the verifier sees it: without the lane list, so agreement between lanes cannot sway the verdict (NFR-1). */
+function forVerify(f) {
+  const { lanes, ...rest } = f;
+  return rest;
 }
 
 async function pool(items, limit, fn) {
@@ -138,35 +145,54 @@ export async function reviewGroup(label, prRefs, opts = {}) {
   emit.emit("info", `codebase root: ${codebase} (${listRepos(codebase).length} repos visible)`, "checkout");
 
   const common = { cwd: ws, addDirs: [sessionDir, codebase], model: o.model, emit };
-  let hunt;
   let cost = 0;
   let turns = 0;
-  try {
-    const run = await claudeJson({ ...common, prompt: loadPrompt("hunt.md", { CONTEXT_FILE: ctx, WORKSPACE: ws, CODEBASE: codebase }),
-      schema: HUNT_SCHEMA, maxTurns: o.maxTurns, tag: "hunt", phase: "hunt" });
-    hunt = run.data;
-    cost += run.cost;
-    turns += run.turns;
-  } catch (e) {
-    emit.emit("error", String(e.message || e), "hunt");
+  // Every lane runs at once: each one is a full hunt of the whole group with its own focus (src/lanes.js).
+  const lanes = o.lanes?.length ? o.lanes : DEFAULTS.lanes;
+  const laneDir = path.join(sessionDir, "hunt-lanes");
+  fs.mkdirSync(laneDir, { recursive: true });
+  const laneErrors = [];
+  const laneRuns = await pool(lanes, lanes.length, async (lane) => {
+    try {
+      const run = await claudeJson({ ...common,
+        prompt: loadPrompt("hunt.md", { CONTEXT_FILE: ctx, WORKSPACE: ws, CODEBASE: codebase, LANE: laneText(lane) }),
+        schema: HUNT_SCHEMA, maxTurns: o.maxTurns, tag: lanes.length > 1 ? `hunt ${lane}` : "hunt", phase: "hunt" });
+      cost += run.cost;
+      turns += run.turns;
+      fs.writeFileSync(path.join(laneDir, `${lane}.json`), JSON.stringify(run.data, null, 2));
+      emit.emit("ok", `lane ${lane} · ${run.data.findings.length} candidate(s) · ${(run.data.notes ?? []).length} note(s)`, "hunt", { tag: `hunt ${lane}` });
+      return { lane, data: run.data };
+    } catch (e) {
+      laneErrors.push(`${lane}: ${e.message || e}`);
+      emit.emit(lanes.length > 1 ? "warn" : "error", `hunt lane ${lane} failed: ${e.message || e}`, "hunt");
+      return null;
+    }
+  });
+  const ok = laneRuns.filter(Boolean);
+  if (!ok.length) {
+    const msg = `every hunt lane failed:\n${laneErrors.join("\n")}`;
+    if (lanes.length > 1) emit.emit("error", msg, "hunt");
     cleanup(group, ws, o.keepWorkspace);
     emit.close();
-    throw e;
+    throw new Error(msg);
   }
+  const hunt = mergeHunts(ok);
+  const raw = ok.reduce((n, r) => n + r.data.findings.length, 0);
+  hunt.lanes = { ran: lanes, ok: ok.map((r) => r.lane), raw_findings: raw };
   fs.writeFileSync(path.join(sessionDir, "hunt.json"), JSON.stringify(hunt, null, 2));
 
   const findings = hunt.findings;
   const notes = hunt.notes ?? [];
   findings.forEach((f, i) => { f.id = `F${i + 1}`; });
   const specNote = hunt.spec.found ? `found, ${hunt.spec.requirements.length} reqs` : "not found";
-  emit.emit("ok", `Hunt done · ${findings.length} candidate finding(s) · ${notes.length} note(s) · spec ${specNote}`, "hunt", { findings: findings.length });
+  emit.emit("ok", `Hunt done · ${ok.length}/${lanes.length} lane(s) · ${findings.length} candidate finding(s) from ${raw} raw · ${notes.length} note(s) · spec ${specNote}`, "hunt", { findings: findings.length });
 
   if (findings.length && !o.noVerify) {
     let done = 0;
     await pool(findings, o.parallel, async (f) => {
       let v;
       try {
-        const run = await claudeJson({ ...common, prompt: loadPrompt("verify.md", { CONTEXT_FILE: ctx, WORKSPACE: ws, CODEBASE: codebase, FINDING: JSON.stringify(f, null, 2) }),
+        const run = await claudeJson({ ...common, prompt: loadPrompt("verify.md", { CONTEXT_FILE: ctx, WORKSPACE: ws, CODEBASE: codebase, FINDING: JSON.stringify(forVerify(f), null, 2) }),
           schema: VERIFY_SCHEMA, maxTurns: o.verifyTurns, tag: `verify ${f.id}`, phase: "verify" });
         v = run.data;
         cost += run.cost;
@@ -190,7 +216,7 @@ export async function reviewGroup(label, prRefs, opts = {}) {
   const result = {
     session: sessionDir, label, codebase, created: ts,
     prs: group.map((g) => ({ owner: g.owner, repo: g.repo, number: g.pr.number, url: g.pr.url, title: g.pr.title, head_sha: g.pr.headRefOid })),
-    summary: hunt.summary, spec: hunt.spec, cross_pr_notes: hunt.cross_pr_notes,
+    summary: hunt.summary, spec: hunt.spec, cross_pr_notes: hunt.cross_pr_notes, lanes: hunt.lanes,
     findings: [...findings].sort(sortKey),
     notes,
     cost_usd: Math.round(cost * 100) / 100, turns,

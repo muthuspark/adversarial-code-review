@@ -52,6 +52,18 @@ test("renderReport lists live findings with flags and refuted ones in the footer
   assert.match(out, /## Refuted \(not reported\)\n- F2 dead: guarded/);
 });
 
+test("sortKey breaks a severity tie by lane agreement; renderReport flags it and lists the lanes", () => {
+  const one = finding({ id: "one", confidence: 95, verification: { verdict: "CONFIRMED", confidence: 95 } });
+  const two = finding({ id: "two", confidence: 60, lanes: ["behavior", "state"], verification: { verdict: "CONFIRMED", confidence: 60 } });
+  assert.deepEqual([one, two].sort(sortKey).map((f) => f.id), ["two", "one"]);
+  const r = base();
+  r.findings = [two];
+  r.lanes = { ran: ["behavior", "state", "contracts"], ok: ["behavior", "state"], raw_findings: 3 };
+  const out = renderReport(r, false);
+  assert.match(out, /\[CONFIRMED 60%\]  2 LANES/);
+  assert.match(out, /Hunt lanes: behavior, state \(failed: contracts\) · 3 raw candidates merged into 1\./);
+});
+
 test("findingComment uses the verifier's confidence when present", () => {
   const c = findingComment(finding({ suggested_fix: "do x", verification: { verdict: "CONFIRMED", confidence: 95 } }));
   assert.match(c, /confidence 95%/);

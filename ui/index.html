@@ -489,6 +489,7 @@ function renderReport() {
     </div>
     ${notes.length ? `<div class="section"><h3>Notes <span class="hint">${notes.length} below the reporting bar, not posted</span></h3>
       <ul class="notes">${notes.map(n => `<li><span class="pill note">${esc(n.kind.toUpperCase())}</span> <span class="loc">${esc(n.location)}</span><div>${esc(n.text)}</div></li>`).join("")}</ul></div>` : ""}
+    ${r.lanes && (r.lanes.ran || []).length > 1 ? `<div class="hint">hunt lanes ${esc(r.lanes.ok.join(", "))} · ${r.lanes.raw_findings} raw candidates merged into ${r.findings.length}</div>` : ""}
     ${r.cost_usd != null ? `<div class="hint">model cost $${Number(r.cost_usd).toFixed(2)} over ${r.turns || 0} turns</div>` : ""}
     <div class="section hint">Posting: tick findings, click <b>Post selected</b>. Each one is shown again with an editable comment and its own confirm before it goes to GitHub as an inline review comment on the reviewed commit.</div>`;
   box.querySelectorAll("input.sel").forEach(cb => cb.onchange = updateSel);
@@ -501,7 +502,7 @@ function findingCard(f, open, i) {
     <summary><input type="checkbox" class="sel" data-id="${esc(f.id)}" ${f.posted_url ? "disabled" : ""} aria-label="select ${esc(f.id)}">
       <span class="sev ${f.severity}">${f.severity.toUpperCase()}</span> ${tag}
       <b>${esc(f.id)} ${esc(f.title)}</b>
-      ${f.cross_pr ? '<span class="flag">CROSS-PR</span>' : ""}${f.spec_gap ? '<span class="flag">SPEC-GAP</span>' : ""}${(f.affected_repos || []).map(r => `<span class="flag">AFFECTS ${esc(r)}</span>`).join("")}
+      ${f.cross_pr ? '<span class="flag">CROSS-PR</span>' : ""}${f.spec_gap ? '<span class="flag">SPEC-GAP</span>' : ""}${(f.affected_repos || []).map(r => `<span class="flag">AFFECTS ${esc(r)}</span>`).join("")}${(f.lanes || []).length > 1 ? `<span class="flag" title="found independently by: ${esc(f.lanes.join(", "))}">${f.lanes.length} LANES</span>` : ""}
       ${f.posted_url ? `<a class="posted" href="${esc(f.posted_url)}" target="_blank" rel="noopener">posted</a>` : ""}
       <span class="loc">${esc(f.repo)}#${f.pr_number} · ${esc(f.file)}:${f.line} · ${esc(f.category)}</span></summary>
     <div class="det">

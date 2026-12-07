@@ -7,7 +7,7 @@ tools are `gh`, `git`, and `claude`.
 - `bin/advreview.js`: CLI entry (`review`, `post`, `serve`).
 - `src/review.js`: the review flow. Checkout, context, hunt pass, verify pass, session files.
 - `src/claude.js`: the single place that spawns `claude -p`. `src/gh.js`: the single place that calls `gh`.
-- `src/checkout.js`, `src/parse.js`, `src/schemas.js`, `src/emitter.js`, `src/report.js`, `src/post.js`: one concern each, see README "Layout".
+- `src/checkout.js`, `src/parse.js`, `src/schemas.js`, `src/emitter.js`, `src/report.js`, `src/post.js`, `src/lanes.js` (hunt lane focus texts and the pure merge): one concern each, see README "Layout".
 - `src/server.js`: web UI backend. Node `http` only, SSE trace stream.
 - `ui/index.html`: the web UI page (single file, no build step). `ui/mockup.html` is the approved static mockup.
 - `test/`: `node --test` unit tests. Run `npm test` before reporting done.

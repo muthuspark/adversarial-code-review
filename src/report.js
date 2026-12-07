@@ -6,9 +6,15 @@ export function verdictOf(f) {
   return f.verification?.verdict ?? "CONFIRMED";
 }
 
+/** How many hunt lanes found this finding independently. Sessions from before lanes count as one. */
+export function laneCount(f) {
+  return Array.isArray(f.lanes) && f.lanes.length ? f.lanes.length : 1;
+}
+
 export function sortKey(a, b) {
   return (V_RANK[verdictOf(a)] - V_RANK[verdictOf(b)])
     || (SEV_RANK[a.severity] - SEV_RANK[b.severity])
+    || (laneCount(b) - laneCount(a))
     || (b.confidence - a.confidence);
 }
 
@@ -66,6 +72,7 @@ export function renderReport(r, color) {
     if (f.cross_pr) flags.push("CROSS-PR");
     if (f.spec_gap) flags.push("SPEC-GAP");
     for (const repo of f.affected_repos ?? []) flags.push(`AFFECTS ${repo}`);
+    if (laneCount(f) > 1) flags.push(`${laneCount(f)} LANES`);
     let head = `${c(sevColor[f.severity], f.severity.toUpperCase())} · ${f.category} · ${f.title}  ${tag}`;
     if (flags.length) head += "  " + c("35", flags.join(" "));
     out.push(head);
@@ -91,6 +98,10 @@ export function renderReport(r, color) {
       out.push(wrap(n.text, 4));
     }
     out.push("");
+  }
+  if (r.lanes?.ran?.length > 1) {
+    const failed = r.lanes.ran.filter((l) => !r.lanes.ok.includes(l));
+    out.push(c("90", `Hunt lanes: ${r.lanes.ok.join(", ")}${failed.length ? ` (failed: ${failed.join(", ")})` : ""} · ${r.lanes.raw_findings} raw candidates merged into ${r.findings.length}.`));
   }
   if (r.cost_usd != null) out.push(c("90", `Model cost $${Number(r.cost_usd).toFixed(2)} over ${r.turns ?? 0} turns.`), "");
   return out.join("\n");

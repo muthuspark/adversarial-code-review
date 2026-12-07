@@ -6,6 +6,7 @@ import { parseGroups } from "../src/parse.js";
 import { reviewGroup, DEFAULTS } from "../src/review.js";
 import { postInteractive } from "../src/post.js";
 import { serve } from "../src/server.js";
+import { LANES, parseLanes } from "../src/lanes.js";
 
 const USAGE = `advreview: adversarial review of dependent GitHub PRs via the local claude CLI
 
@@ -22,7 +23,9 @@ Options for review:
   --model NAME         claude model override
   --no-verify          skip the refutation pass
   --parallel N         verify passes at once (default ${DEFAULTS.parallel})
-  --max-turns N        hunt pass turn cap (default ${DEFAULTS.maxTurns})
+  --lanes LIST         hunt lanes run in parallel: all (default), single, or a comma list of
+                       ${Object.keys(LANES).join(", ")}
+  --max-turns N        turn cap per hunt lane (default ${DEFAULTS.maxTurns})
   --verify-turns N     verify pass turn cap (default ${DEFAULTS.verifyTurns})
   --keep-workspace     keep repo worktrees under the session dir
 `;
@@ -53,9 +56,10 @@ async function main() {
       options: {
         input: { type: "string", short: "i" }, codebase: { type: "string" }, model: { type: "string" },
         "no-verify": { type: "boolean" }, parallel: { type: "string" }, "max-turns": { type: "string" },
-        "verify-turns": { type: "string" }, "keep-workspace": { type: "boolean" },
+        "verify-turns": { type: "string" }, "keep-workspace": { type: "boolean" }, lanes: { type: "string" },
       },
     });
+    const lanes = parseLanes(values.lanes);
     let text = "";
     if (values.input) text = values.input === "-" ? fs.readFileSync(0, "utf8") : fs.readFileSync(values.input, "utf8");
     const groups = parseGroups(text + "\n" + positionals.join("\n"));
@@ -66,7 +70,7 @@ async function main() {
       parallel: intFlag("parallel", values.parallel, DEFAULTS.parallel),
       maxTurns: intFlag("max-turns", values["max-turns"], DEFAULTS.maxTurns),
       verifyTurns: intFlag("verify-turns", values["verify-turns"], DEFAULTS.verifyTurns),
-      keepWorkspace: !!values["keep-workspace"],
+      keepWorkspace: !!values["keep-workspace"], lanes,
     });
     return;
   }

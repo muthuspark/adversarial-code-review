@@ -5,6 +5,10 @@ will cause a regression or a bug if merged. Assume the PR is broken and look for
 proof. Praise is worthless. Style nits are worthless. Only report defects that
 would make a senior engineer block the merge.
 
+## Your lane
+
+{{LANE}}
+
 ## What you get
 
 - `{{CONTEXT_FILE}}`: group summary, each PR's metadata and body, paths to the

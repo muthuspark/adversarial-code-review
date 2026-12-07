@@ -26,11 +26,12 @@ flowchart LR
         GP[Group parser]
         CO[Checkout manager]
         DS[Diff stats\ncounts, tests touched]
-        HP[Hunt pass]
+        HP[Hunt lanes\ncontracts · behavior ·\nstate · tests-spec\nin parallel]
+        MG[Lane merge\nsrc/lanes.js, pure]
         VP[Verify pass\nN parallel]
         RP[Report renderer]
         PO[Poster\ninteractive y/n/e/q]
-        CLI --> GP --> CO --> DS --> HP --> VP --> RP
+        CLI --> GP --> CO --> DS --> HP --> MG --> VP --> RP
         CLI --> PO
     end
 
@@ -58,7 +59,8 @@ flowchart LR
     VP -.reads.-> PR
     CL -->|Read / Grep / Glob / git log,diff,blame| SS
     CL -->|Grep consumers in\ndependent repos| LR
-    HP -->|hunt.json| SS
+    HP -->|hunt-lanes/*.json| SS
+    MG -->|hunt.json| SS
     HP --> EM
     VP --> EM
     EM -->|trace.jsonl| SS
@@ -110,24 +112,28 @@ sequenceDiagram
     A->>A: write context.md (PR bodies as claims, diff stats, checkout paths, diff paths, list of all repos under codebase root)
 
     rect rgb(255,245,230)
-        note over A,C: Hunt pass (one run for the whole group)
-        A->>C: prompts/hunt.md + HUNT_SCHEMA, cwd=ws, --output-format stream-json
-        loop each turn
-            C-->>A: tool_use / text event
-            A->>A: Emitter: trace.jsonl + sink (UI)
+        note over A,C: Hunt lanes (each lane is one run over the whole group, all lanes at once)
+        par for each lane in --lanes (default contracts, behavior, state, tests-spec)
+            A->>C: prompts/hunt.md with {{LANE}} = laneText(lane) + HUNT_SCHEMA, cwd=ws
+            loop each turn
+                C-->>A: tool_use / text event (tag "hunt <lane>")
+                A->>A: Emitter: trace.jsonl + sink (UI)
+            end
+            opt turn cap reached without a result
+                A->>C: --resume <session> "wrap up now", --max-turns 8
+                C-->>A: result from what was already established
+            end
+            C-->>A: result: summary, spec, cross_pr_notes, findings[], notes[]
+            A->>A: save hunt-lanes/<lane>.json
         end
-        opt turn cap reached without a result
-            A->>C: --resume <session> "wrap up now", --max-turns 8
-            C-->>A: result from what was already established
-        end
-        C-->>A: result: structured JSON: summary, spec, cross_pr_notes, findings[], notes[]
-        A->>A: save hunt.json
+        A->>A: mergeHunts: collapse duplicate findings, record lanes[] per finding, dedupe notes, pick spec table
+        A->>A: save hunt.json (merged)
     end
 
     rect rgb(230,245,255)
         note over A,C: Verify pass (one run per finding, parallel)
-        par for each finding
-            A->>C: prompts/verify.md + finding + VERIFY_SCHEMA
+        par for each merged finding
+            A->>C: prompts/verify.md + finding without lanes[] + VERIFY_SCHEMA
             C->>C: try to refute: guards, callers, tests, reachability
             C-->>A: verdict CONFIRMED / REFUTED / UNCERTAIN
         end
@@ -150,8 +156,9 @@ sequenceDiagram
 ```
 
 The same verify pass can also hit its turn cap; it gets the same one-shot
-wrap-up. If the wrap-up still returns nothing, the hunt fails the session and
-a verify failure keeps its finding as UNCERTAIN.
+wrap-up. If the wrap-up still returns nothing, that hunt lane is dropped with a
+warning, and a verify failure keeps its finding as UNCERTAIN. The session
+fails only when every hunt lane fails.
 
 ## 3. Finding lifecycle
 
@@ -160,7 +167,9 @@ report or in the "refuted" footer.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Candidate: hunt pass emits finding\n(confidence >= 50)
+    [*] --> Raw: a hunt lane emits finding\n(confidence >= 50)
+    Raw --> Merged: mergeHunts keeps the strongest copy\nof each defect, lanes[] = every lane that found it
+    Merged --> Candidate
     Candidate --> Confirmed: verify traces a reachable path
     Candidate --> Refuted: verify finds guard, test,\nor unreachable state
     Candidate --> Uncertain: verify cannot settle,\nor verify run failed
@@ -177,6 +186,18 @@ stateDiagram-v2
     Skipped --> [*]
     Footer --> [*]
 ```
+
+Two raw findings are the same defect when they come from different lanes,
+name the same repo, PR and file, and either sit within `LINE_WINDOW` (3)
+lines of each other or share at least `TITLE_OVERLAP` (half) of their title
+words. The kept copy is the one with the higher severity, then the higher
+confidence, then the longer evidence. Findings from the same lane are never
+merged with each other. The verifier never sees `lanes[]`, so agreement
+between lanes cannot sway its verdict.
+
+`sortKey` orders by verdict, then severity, then the number of lanes that
+found the finding (more first), then confidence. A finding found by more than
+one lane carries an `N LANES` flag in the report and the UI.
 
 Severity can change on `Confirmed`: the verifier may correct the hunt pass's
 severity and rewrite the failure scenario with a more precise one.
@@ -265,6 +286,7 @@ classDiagram
         spec_gap: bool
         affected_repos: string[]  repos outside the group that break
         suggested_fix: string
+        lanes: string[]  hunt lanes that found it, added by mergeHunts
         verification: Verification
     }
     class Verification {
@@ -281,10 +303,16 @@ classDiagram
         codebase: path
         prs: PrRef[]
         summary, spec, cross_pr_notes
+        lanes: LaneRun
         findings: Finding[] sorted
         notes: Note[]
         cost_usd: number  all model runs
         turns: int  all model runs
+    }
+    class LaneRun {
+        ran: string[]  lanes started
+        ok: string[]  lanes that returned a result
+        raw_findings: int  findings before the merge
     }
     class PrRef {
         owner, repo, number
@@ -297,13 +325,18 @@ classDiagram
     Finding o-- Verification
     SessionResult *-- Note
     SessionResult *-- PrRef
+    SessionResult *-- LaneRun
     SessionResult *-- Finding
 ```
 
 `head_sha` on `PrRef` is what the poster uses as `commit_id`, so comments
-land on the exact commit that was reviewed. `notes`, `cost_usd` and `turns`
-are additions; a `findings.json` written before them still loads, and the
-report and UI treat a missing `notes` as empty.
+land on the exact commit that was reviewed. `notes`, `cost_usd`, `turns`, `lanes` and
+`Finding.lanes` are additions; a `findings.json` written before them still loads, and the
+report and UI treat a missing `notes` as empty and a finding without `lanes`
+as found by one lane. With several lanes, `summary` and `cross_pr_notes` are
+each lane's text joined, each paragraph prefixed with `[lane]`. The spec table
+comes from the `tests-spec` lane when it has requirements, else from the lane
+with the most requirements.
 
 ## 6. Modules
 
@@ -323,6 +356,8 @@ flowchart TD
     REV --> CO[src/checkout.js\nlistRepos, ensureClone, worktreeForPr]
     REV --> DS[src/diffstat.js\ndiffStats, renderDiffStats]
     REV --> CL[src/claude.js\nclaudeJson, classifyEvent]
+    REV --> LN[src/lanes.js\nLANES, laneText, parseLanes, mergeHunts]
+    BIN --> LN
     REV --> REP[src/report.js\nrenderReport, sortKey, findingComment]
     POST --> REP
     POST --> GH
@@ -334,7 +369,8 @@ Rules: `src/claude.js` is the only module that spawns `claude`; `src/gh.js`
 is the only module that runs `gh`; `src/post.js` is the only module that
 writes to GitHub. `src/diffstat.js` is pure: it reads a diff string and
 returns counts, so every number about the diff in `context.md` comes from
-code, not from the model.
+code, not from the model. `src/lanes.js` is pure too: it holds the lane focus
+texts and merges lane results without calling any tool.
 
 `claudeJson` returns `{data, cost, turns}`. When a run ends at its turn cap
 with no structured output, it resumes the same session once with a short
@@ -348,7 +384,8 @@ What one run leaves on disk.
 reviews/20261015-181610-screen-management/
 ├── context.md                      PR bodies (marked as claims), diff stats, checkout paths, diff paths, label, repos under codebase root
 ├── <owner>__<repo>__pr<N>.diff     one per PR, read by the hunt pass
-├── hunt.json                       raw hunt output (survives a failed verify)
+├── hunt-lanes/<lane>.json          raw output of each hunt lane that returned a result
+├── hunt.json                       merged hunt output with lanes[] per finding (survives a failed verify)
 ├── trace.jsonl                     one event per line: ts, phase, kind, msg (tool calls, notes, verdicts)
 ├── findings.json                   hunt + verification, sorted; notes; total cost and turns; input to `post`
 ├── report.md                       the terminal report, plain text
@@ -420,8 +457,11 @@ cannot start a review or post a comment through the reviewer's local server.
 A POST without the header gets 403.
 
 The report pane renders, in order: codebase root, PR links, summary, cross-PR
-check, spec table, findings (live, then refuted), notes, and the total model
-cost and turns.
+check, spec table, findings (live, then refuted, with an `N LANES` flag on findings
+several lanes found), notes, the lanes that ran with the raw and merged
+candidate counts, and the total model cost and turns. Tool events from a
+lane show its tag, for example `[hunt state]`, so interleaved lanes stay
+readable in the trace pane.
 
 Trace event kinds: `info`, `ok`, `warn`, `error`, `tool`, `text`, `verdict`,
 `done`, plus server-only `status` and `run_done`. Phases: `checkout`, `hunt`,
@@ -431,9 +471,18 @@ Trace event kinds: `info`, `ok`, `warn`, `error`, `tool`, `text`, `verdict`,
 
 - **Full checkout, not diff only.** Most regressions live in callers the diff
   does not touch. The hunt prompt tells the model to grep every changed symbol.
-- **One hunt run for everything pasted.** Cross-repo contracts (API shape,
-  event payload, deploy order) are only visible when all PRs are in one
-  context. The parser cannot split a paste, so a dependent set is never
+- **Parallel hunt lanes, each over everything pasted.** One hunt run
+  covers ten regression classes, the spec table and the dependent-project
+  search with one attention budget, and it stops early: the saved sessions that record turns used 6 to 103
+  turns for hunt and verify together, against a 200-turn hunt cap, and 10
+  of 18 sessions reported no finding. Recall, not precision, was the gap
+  (verify confirmed 20 of 24 candidates). Four lanes with one focus each spend a full budget per focus,
+  in the same wall-clock time. Each lane still sees every PR in one context,
+  so cross-repo contracts are never split; the lanes split attention, not
+  PRs. The merge is code, not a model call, so it cannot invent or drop a
+  finding. `--lanes single` restores the one-run hunt. Cross-repo contracts
+  (API shape, event payload, deploy order) are only visible when all PRs are
+  in one context. The parser cannot split a paste, so a dependent set is never
   reviewed piecemeal by accident.
 - **Separate verify run per finding.** A single-pass reviewer overclaims.
   A fresh run told to refute the finding drops the weak ones and sharpens the

@@ -22,6 +22,13 @@ test("non-numeric or zero numeric flags are rejected before any network call", (
   }
 });
 
+test("an unknown --lanes name is rejected before any network call", () => {
+  const r = run("review", "o/r#1", "--lanes", "behaviour");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /--lanes: unknown lane "behaviour"/);
+  assert.match(run("--help").stdout, /--lanes LIST/);
+});
+
 test("review without PRs and an unknown command fail clearly", () => {
   assert.match(run("review").stderr, /no PRs given/);
   assert.match(run("bogus").stderr, /unknown command: bogus/);
