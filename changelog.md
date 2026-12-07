@@ -1,3 +1,19 @@
+07.12.2026 - 1.6.0
+------------------
+New Features:
+- The web UI report opens with the findings: a count per severity in the status line jumps to the first finding of that severity, and unmet spec requirements jump to the spec table.
+- Keyboard review in the web UI: j/k move between findings, o opens one, x selects it for posting, c copies its fix prompt, e opens or closes all, t hides tool calls, ? lists the keys, and Cmd/Ctrl+Enter starts a review.
+- The trace pane shows a step bar (Checkout, Hunt, Verify, Prove) with elapsed time, and the browser tab title shows progress, so a long run can sit in a background tab.
+- The trace stops following new events while you scroll up to read, with a Jump to latest button, and Hide tool calls leaves only verdicts, notes and errors.
+Fixed Bugs:
+- Copy and post results show in a toast; a failed clipboard write or post is reported instead of failing silently or blocking with an alert.
+- The web UI no longer overlaps text in the Review input pane on short windows; the pane scrolls instead.
+- Report buttons no longer break onto two lines on narrow windows, and the three pane headers line up.
+- The header tagline stays on one line instead of running under the mosaic.
+Other Changes:
+- The top-level fix button is now called Copy all fix prompts, so it reads differently from the per-finding one.
+- Type sizes, pills and the Fix box in the web UI follow the design system's type scale and borders; the tab has a favicon.
+
 07.12.2026 - 1.5.0
 ------------------
 New Features:

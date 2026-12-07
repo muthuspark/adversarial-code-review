@@ -79,23 +79,34 @@ The page has three panes: **Review input** on the left, **Report** in the middle
    [PRs](#prs) and [Local changes](#local-changes-review-before-the-pr).
 3. **Prove findings** (optional, off by default). See
    [Proving findings](#proving-findings). It runs PR code on your machine.
-4. **Review.** The Trace pane streams the run: checkouts, every file read,
-   grep, git command, the reviewer's notes, and each verify verdict. Cost and
-   tool-call count sit in the pane header. **Review details** under the button
-   shows what the reviewer was given.
-5. **Report** fills in when the run ends: summary, cross-PR contract check,
-   spec compliance table, findings ranked by severity, refuted findings in a
-   footer, then **Notes**: observations below the reporting bar (a suspected
+4. **Review** (or <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> in the text
+   area). The Trace pane streams the run: checkouts, every file read, grep,
+   git command, the reviewer's notes, and each verify verdict. A step bar shows
+   which pass is running (Checkout, Hunt, Verify, Prove) and the elapsed time;
+   the browser tab title shows the same progress, so the run can sit in a
+   background tab. Scroll up to read and the trace stops following; **Jump to
+   latest** takes you back. **Hide tool calls** leaves only verdicts, notes and
+   errors. Cost and tool-call count sit in the pane header. **Review details**
+   under the button shows what the reviewer was given.
+5. **Report** fills in when the run ends, findings first: the status line with
+   a count per severity (click one to jump to it) and the requirements not
+   met, then the findings ranked by severity, refuted findings after them,
+   then summary, cross-PR contract check, spec compliance table, and
+   **Notes**: observations below the reporting bar (a suspected
    defect under 50%, a doc gap, a PR-body claim the reviewer could not check,
    a pre-existing defect, a change that reaches paths the PR body does not
    mention). Notes are never posted. The total model cost closes the report.
    **Copy report.md** copies it as plain text.
-6. **Fix or post.** **Copy fix prompt** (on each finding, or at the top for
-   all of them) gives a prompt to paste into Claude Code in your repo. For
+6. **Fix or post.** **Copy fix prompt** on a finding, or **Copy all fix
+   prompts** at the top, gives a prompt to paste into Claude Code in your repo. For
    PRs, tick findings and click **Post selected**. Each one opens in a
    dialog with the editable comment and its own Post / Skip / Stop. Posted
    findings show a link to the GitHub comment.
-7. **History** (top right) reopens any past session with its trace and
+7. **Keyboard.** <kbd>j</kbd>/<kbd>k</kbd> move between findings,
+   <kbd>o</kbd> opens one, <kbd>x</kbd> selects it for posting, <kbd>c</kbd>
+   copies its fix prompt, <kbd>e</kbd> opens or closes all, <kbd>t</kbd> hides
+   tool calls. <kbd>?</kbd> lists them.
+8. **History** (top right) reopens any past session with its trace and
    report.
 
 A run keeps going if you close the page. Reopen it from History when done.

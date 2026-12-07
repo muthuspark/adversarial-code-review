@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>advreview</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect x=%221%22 y=%221%22 width=%226%22 height=%226%22 fill=%22%23D7DCF8%22/%3E%3Crect x=%229%22 y=%221%22 width=%226%22 height=%226%22 fill=%22%238C97EC%22/%3E%3Crect x=%221%22 y=%229%22 width=%226%22 height=%226%22 fill=%22%236B7BE6%22/%3E%3Crect x=%229%22 y=%229%22 width=%226%22 height=%226%22 fill=%22%233E57DA%22/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -19,7 +19,7 @@
     --ink: #1A1A1A;
     --blue: #3E57DA;
     --blue-60: #6B7BE6; --blue-70: #8C97EC; --blue-80: #B0B8F2; --blue-90: #D7DCF8;
-    --line: #E5E7EB;
+    --line: #E5E7EB; --line-strong: #C9CDD4;
     --paper: #FFFFFF;
     --muted: #6B7280;
     --error: #D92D20; --error-text: #B42318; --error-wash: #FEE4E2;
@@ -34,7 +34,7 @@
     --s-xs: 8px; --s-sm: 20px; --s-md: 40px;
     --ease-out: cubic-bezier(.22, 1, .36, 1);
     --t-fast: 150ms; --t-med: 220ms;
-    --z-content: 1; --z-modal: 10;
+    --z-content: 1; --z-sticky: 5; --z-modal: 10; --z-toast: 20;
   }
   * { box-sizing: border-box; }
   html, body { width: 100%; height: 100%; overflow: hidden; }
@@ -48,8 +48,9 @@
   header { position: relative; overflow: hidden; min-height: 60px; padding: 0 var(--s-sm); display: flex; align-items: center; gap: var(--s-sm); border-bottom: 1px solid var(--line); background: var(--paper); }
   header > * { position: relative; z-index: var(--z-content); }
   header h1 { font: 500 22px/1 var(--sans); letter-spacing: -0.6px; margin: 0; }
-  header .sub { font-family: var(--mono); font-size: 12px; line-height: 16px; letter-spacing: .04em; color: var(--muted); }
-  header .right { margin-left: auto; background: var(--paper); padding: 10px 0 10px 16px; display: flex; gap: 10px; align-items: center; font-family: var(--mono); font-size: 12px; letter-spacing: .04em; color: var(--muted); }
+  header h1 { flex: none; }
+  header .sub { min-width: 0; max-width: 40vw; flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 12px; line-height: 16px; letter-spacing: .04em; color: var(--muted); }
+  header .right { flex: none; margin-left: auto; background: var(--paper); padding: 10px 0 10px 16px; display: flex; gap: 10px; align-items: center; font-family: var(--mono); font-size: 12px; letter-spacing: .04em; color: var(--muted); }
   /* Brand mosaic: small blue squares in the primary scale, behind the right
      side of the header. Still by default, it shimmers only while a run is live. */
   #field { position: absolute; z-index: 0; inset: 0 0 0 auto; width: 46%; height: 100%; pointer-events: none; -webkit-mask-image: linear-gradient(90deg, transparent, #000 35%); mask-image: linear-gradient(90deg, transparent, #000 35%); }
@@ -60,16 +61,16 @@
     transition: border-color var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out);
   }
   select { font-family: var(--mono); font-size: 12px; letter-spacing: .02em; padding: 6px 8px; max-width: 380px; color: var(--ink); }
-  select:hover, input[type=text]:hover, textarea:hover { border-color: #C9CDD4; }
+  select:hover, input[type=text]:hover, textarea:hover { border-color: var(--line-strong); }
   select:focus-visible, input[type=text]:focus-visible, textarea:focus-visible { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px var(--ring); }
   textarea { width: 100%; height: 140px; padding: 12px 14px; resize: vertical; }
   textarea::placeholder, input::placeholder { color: var(--muted); }
   .btn:focus-visible, summary:focus-visible, .tab:focus-visible, input[type=checkbox]:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 
   .btn {
-    font: 400 13px/20px var(--mono); letter-spacing: .02em;
+    font: 400 14px/20px var(--mono); letter-spacing: .02em;
     background: var(--ink); color: var(--paper); border: 1px solid var(--ink); border-radius: var(--r-sm);
-    height: 44px; padding: 8px 16px; cursor: pointer;
+    height: 44px; padding: 8px 16px; cursor: pointer; white-space: nowrap;
     transition: background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
   }
   .btn:hover:not(:disabled) { background: var(--blue); border-color: var(--blue); }
@@ -96,13 +97,14 @@
   @media (max-width: 700px) { header .sub { display: none; } .groups { overflow-x: auto; } }
 
   .panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-md); }
-  .panel h2 { font: 500 17px/24px var(--sans); letter-spacing: -0.3px; margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; }
+  .panel h2 { font: 500 17px/24px var(--sans); letter-spacing: -0.3px; margin: 0; min-height: 57px; padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
   .panel .body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 16px; flex: 1; }
-  .empty { color: var(--muted); font-size: 13px; padding: var(--s-md) var(--s-sm); text-align: center; text-wrap: balance; }
+  .empty { color: var(--muted); font-size: 14px; padding: var(--s-md) var(--s-sm); text-align: center; text-wrap: balance; }
 
-  .input .entry { display: flex; flex-direction: column; gap: var(--s-xs); padding: 16px; min-height: 0; flex: 1; }
+  .panel.input { overflow-y: auto; overscroll-behavior: contain; }
+  .input .entry { display: flex; flex-direction: column; gap: var(--s-xs); padding: 16px; min-height: 168px; flex: 1 0 auto; }
   .input .entry > div { display: flex; flex-direction: column; gap: var(--s-xs); min-height: 0; flex: 1; }
-  .input textarea { flex: 1; min-height: 0; resize: none; }
+  .input textarea { flex: 1; min-height: 96px; resize: none; }
   .opts { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-top: 1px solid var(--line); }
   .field { display: flex; flex-direction: column; gap: 6px; font-family: var(--mono); letter-spacing: .04em; }
   .field input { width: 100%; padding: 8px 10px; font-family: var(--mono); font-size: 12px; letter-spacing: 0; }
@@ -122,7 +124,7 @@
   .ev .i { text-align: center; color: var(--muted); }
   .ev .m { white-space: pre-wrap; word-break: break-word; }
   .ev.tool .m { color: var(--muted); }
-  .ev.text .m { color: var(--blue); font-family: var(--sans); font-size: 13px; letter-spacing: -0.1px; }
+  .ev.text .m { color: var(--blue); font-family: var(--sans); font-size: 14px; letter-spacing: -0.14px; }
   .ev.ok .m, .ev.done .m, .ev.ok .i, .ev.done .i { color: var(--blue); }
   .ev.warn .m, .ev.warn .i { color: var(--amber-text); }
   .ev.error .m, .ev.error .i { color: var(--error-text); }
@@ -136,10 +138,10 @@
 
   .summary { font-size: 14px; line-height: 22px; white-space: pre-wrap; max-width: 72ch; }
   .report-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
-  .report-status strong { font: 500 15px/22px var(--sans); letter-spacing: -0.2px; margin-right: 4px; }
+  .report-status strong { font: 500 16px/24px var(--sans); letter-spacing: -0.2px; margin-right: 4px; }
   .report-status.pass strong { color: var(--blue); }
   .report-status.review strong { color: var(--amber-text); }
-  .report-count { font: 11px/16px var(--mono); letter-spacing: .02em; color: var(--muted); padding: 3px 8px; background: var(--gray-wash); border-radius: var(--r-full); }
+  .report-count { font: 12px/16px var(--mono); letter-spacing: .02em; color: var(--muted); padding: 3px 8px; background: var(--gray-wash); border-radius: var(--r-full); }
   .section { margin-top: var(--s-md); }
   .section:first-of-type { margin-top: 28px; }
   .section h3 { font: 500 17px/24px var(--sans); letter-spacing: -0.3px; margin: 0 0 10px; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
@@ -147,11 +149,11 @@
   .prs { font-size: 14px; line-height: 22px; margin-top: 6px; }
   .prs a { color: var(--ink); text-decoration: none; font-family: var(--mono); font-size: 12px; letter-spacing: .02em; border-bottom: 1px solid var(--line); transition: border-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }
   .prs a:hover { color: var(--blue); border-color: var(--blue); }
-  table.spec { border-collapse: collapse; width: 100%; font-size: 13px; line-height: 19px; }
+  table.spec { border-collapse: collapse; width: 100%; font-size: 14px; line-height: 20px; }
   table.spec td { padding: 8px 10px; border-top: 1px solid var(--line); vertical-align: top; }
   table.spec td:first-child { padding-left: 0; white-space: nowrap; }
   table.spec td:nth-child(2) { font-family: var(--mono); font-size: 12px; letter-spacing: .02em; color: var(--muted); }
-  .pill, .sev, summary .verdict, .flag { display: inline-block; font-family: var(--mono); font-size: 11px; line-height: 16px; letter-spacing: .04em; padding: 2px 10px; border-radius: var(--r-full); white-space: nowrap; }
+  .pill, .sev, summary .verdict, .flag { display: inline-block; font-family: var(--mono); font-size: 12px; line-height: 16px; letter-spacing: .02em; padding: 2px 8px; border-radius: var(--r-full); white-space: nowrap; }
   .pill.met { background: var(--blue-90); color: var(--ink); }
   .pill.partial { background: var(--amber-wash); color: var(--amber-text); }
   .pill.missing { background: var(--error-wash); color: var(--error-text); }
@@ -167,7 +169,7 @@
   summary .verdict { background: var(--blue-90); color: var(--ink); }
   summary .verdict.UNCERTAIN { background: var(--amber-wash); color: var(--amber-text); }
   summary .verdict.unverified { background: var(--gray-wash); color: var(--muted); }
-  .flag { background: transparent; color: var(--muted); border: 1px solid var(--line); padding: 1px 9px; }
+  .flag { background: transparent; color: var(--muted); border: 1px solid var(--line); padding: 1px 7px; }
   .flag.proven { background: var(--blue); color: var(--paper); border-color: var(--blue); }
   .flag.new { color: var(--amber-text); border-color: var(--amber-wash); background: var(--amber-wash); }
   .flag.open { color: var(--ink); border-color: var(--line); background: var(--gray-wash); }
@@ -184,7 +186,7 @@
   .previews li .err { font-family: var(--sans); }
   .prs .localchip { font-family: var(--mono); font-size: 12px; letter-spacing: .02em; color: var(--blue); }
   .delta { border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 16px; }
-  .delta ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; line-height: 20px; }
+  .delta ul { margin: 8px 0 0; padding-left: 18px; font-size: 14px; line-height: 20px; }
   .delta li .loc { font-family: var(--mono); font-size: 12px; color: var(--muted); }
   .finding .det .tools { margin-top: 12px; display: flex; gap: 8px; }
   .flag.repro { background: var(--blue-90); color: var(--ink); border-color: var(--blue-90); }
@@ -193,46 +195,95 @@
   .finding .det .proof.reproduced { border-color: var(--blue-80); }
   .finding .det .proof p { margin: 0 0 6px; }
   .finding .det .proof code { font-family: var(--mono); font-size: 12px; }
-  .finding .det pre { margin: 6px 0 0; padding: 8px 10px; background: var(--gray-wash); border-radius: var(--r-sm); font: 11.5px/17px var(--mono); white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; }
+  .finding .det pre { margin: 6px 0 0; padding: 8px 10px; background: var(--gray-wash); border-radius: var(--r-sm); font: 12px/18px var(--mono); white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; }
   .ev.proof .m, .ev.proof .i { color: var(--muted); }
   .ev.proof.reproduced .m, .ev.proof.reproduced .i { color: var(--blue); }
-  .check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 18px; cursor: pointer; }
-  .check input { margin-top: 2px; }
+  .check { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; line-height: 20px; cursor: pointer; }
+  .check input { margin-top: 3px; }
   .check .hint { display: block; }
   .finding { border: 1px solid var(--line); border-radius: var(--r-md); margin-bottom: 12px; background: var(--paper); transition: border-color var(--t-fast) var(--ease-out); animation: rise var(--t-med) var(--ease-out) both; animation-delay: calc(var(--i, 0) * 35ms); }
-  .finding:hover, .finding[open] { border-color: #C9CDD4; }
+  .finding:hover, .finding[open] { border-color: var(--line-strong); }
   .finding summary { padding: 14px 16px; cursor: pointer; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; list-style: none; }
   .finding summary::-webkit-details-marker { display: none; }
-  .finding summary b { font-weight: 500; font-size: 15px; line-height: 22px; letter-spacing: -0.2px; width: 100%; margin-top: 2px; }
+  .finding summary b { font-weight: 500; font-size: 16px; line-height: 24px; letter-spacing: -0.2px; width: 100%; margin-top: 2px; }
   .finding .loc { font-family: var(--mono); font-size: 12px; line-height: 16px; letter-spacing: .02em; color: var(--muted); width: 100%; }
   .finding .det { padding: 0 16px 16px; font-size: 14px; line-height: 22px; border-top: 1px solid var(--line); max-width: 76ch; }
   .finding .det p { margin: 12px 0 0; white-space: pre-wrap; }
-  .finding .det b { font-family: var(--mono); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); font-weight: 400; margin-right: 6px; }
+  .finding .det b { font-family: var(--mono); font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); font-weight: 400; margin-right: 6px; }
   .finding .det .impact { font-size: 14px; }
-  .finding .det .fix { padding: 10px 12px; border-left: 2px solid var(--blue); background: var(--blue-90); border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+  .finding .det .fix { padding: 10px 12px; border: 1px solid var(--blue-80); background: var(--blue-90); border-radius: var(--r-sm); }
   .finding .det .more { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
-  .finding .det .more summary { padding: 0; font: 11px/18px var(--mono); letter-spacing: .03em; text-transform: uppercase; color: var(--muted); list-style: none; }
+  .finding .det .more summary { padding: 0; font: 12px/18px var(--mono); letter-spacing: .03em; text-transform: uppercase; color: var(--muted); list-style: none; }
   .finding .det .more summary::-webkit-details-marker { display: none; }
   .finding .det .more summary::before { content: "+"; display: inline-block; width: 16px; }
   .finding .det .more[open] summary::before { content: "−"; }
   .finding.refuted summary b { color: var(--muted); font-weight: 400; font-size: 14px; }
   .posted { font-family: var(--mono); font-size: 12px; letter-spacing: .02em; color: var(--blue); }
-  .actions { display: flex; gap: 8px; align-items: center; margin-left: auto; }
+  .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: center; margin-left: auto; }
   input[type=checkbox] { accent-color: var(--ink); width: 15px; height: 15px; margin: 0; }
 
   dialog { z-index: var(--z-modal); border: 1px solid var(--line); border-radius: var(--r-md); padding: 0; width: 720px; max-width: 95vw; background: var(--paper); color: var(--ink); }
   dialog[open] { animation: rise var(--t-med) var(--ease-out) both; }
   dialog .dh { padding: 16px var(--s-sm); border-bottom: 1px solid var(--line); font: 500 17px/24px var(--sans); letter-spacing: -0.3px; text-wrap: balance; }
   dialog .db { padding: var(--s-sm); }
-  dialog textarea { height: 260px; font-family: var(--mono); font-size: 12.5px; line-height: 19px; letter-spacing: 0; }
+  dialog textarea { height: 260px; font-family: var(--mono); font-size: 12px; line-height: 18px; letter-spacing: 0; }
   dialog .df { padding: 12px var(--s-sm); border-top: 1px solid var(--line); display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
   dialog .df .hint { margin-right: auto; font-family: var(--mono); letter-spacing: .04em; }
   dialog .df .btn { height: 36px; }
   dialog::backdrop { background: rgba(26, 26, 26, .4); }
 
+  /* Report: severity strip under the status line */
+  .sevbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+  .sevbar .vcounts { font: 12px/16px var(--mono); letter-spacing: .02em; color: var(--muted); }
+  .jump { border: 0; cursor: pointer; transition: filter var(--t-fast) var(--ease-out); }
+  .jump:hover { filter: brightness(.94); }
+  .jump:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: var(--r-sm); }
+  .section h3 .tools-r { margin-left: auto; display: flex; gap: 8px; }
+  .linkbtn { font: 12px/16px var(--mono); letter-spacing: .02em; color: var(--muted); background: none; border: 0; padding: 4px 0; cursor: pointer; }
+  .linkbtn:hover { color: var(--ink); }
+  .linkbtn:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .finding.current { border-color: var(--ink); }
+  .footer { margin-top: var(--s-md); padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+  kbd { font: 11px/16px var(--mono); padding: 1px 5px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: var(--r-sm); background: var(--paper); color: var(--ink); }
+
+  /* Trace: phase stepper, tool filter, jump-to-latest */
+  .panel.trace { position: relative; }
+  .steps { display: flex; align-items: center; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); font: 12px/16px var(--mono); letter-spacing: .02em; color: var(--muted); flex-wrap: wrap; }
+  .steps[hidden] { display: none; }
+  .step { display: inline-flex; align-items: center; gap: 6px; }
+  .step::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--line-strong); box-sizing: border-box; }
+  .step.done { color: var(--ink); }
+  .step.done::before { background: var(--blue); border-color: var(--blue); }
+  .step.now { color: var(--ink); font-weight: 500; }
+  .step.now::before { border-color: var(--blue); background: var(--blue-90); animation: pulse 1.4s var(--ease-out) infinite; }
+  .step.failed { color: var(--error-text); }
+  .step.failed::before { background: var(--error); border-color: var(--error); }
+  .steps .sep { width: 14px; height: 1px; background: var(--line-strong); }
+  .steps .elapsed { margin-left: auto; color: var(--ink); font-variant-numeric: tabular-nums; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 4px var(--ring); } }
+  #trace.hide-tools .ev.tool { display: none; }
+  .latest { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: var(--z-sticky); height: 30px; padding: 0 12px; font: 12px/16px var(--mono); letter-spacing: .02em; color: var(--paper); background: var(--ink); border: 0; border-radius: var(--r-full); cursor: pointer; transition: background var(--t-fast) var(--ease-out); }
+  .latest:hover { background: var(--blue); }
+  .latest:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .latest[hidden] { display: none; }
+
+  /* Toast */
+  #toast { position: fixed; left: var(--s-sm); bottom: var(--s-sm); z-index: var(--z-toast); transform: translateY(8px); opacity: 0; pointer-events: none; max-width: min(560px, 92vw); padding: 10px 16px; border-radius: var(--r-sm); background: var(--ink); color: var(--paper); font: 12px/18px var(--mono); letter-spacing: .02em; transition: opacity var(--t-med) var(--ease-out), transform var(--t-med) var(--ease-out); }
+  #toast.show { opacity: 1; transform: none; pointer-events: auto; }
+  #toast.error { background: var(--error-text); }
+  #toast a { color: inherit; }
+
+  /* Keyboard help */
+  #keys { width: 420px; }
+  #keys table { border-collapse: collapse; width: 100%; }
+  #keys td { padding: 7px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  #keys tr:first-child td { border-top: 0; }
+  #keys td:first-child { width: 150px; white-space: nowrap; }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
     .spin { animation: none; border-top-color: var(--blue); }
+    .step.now::before { animation: none; }
   }
 </style>
 </head>
@@ -241,13 +292,13 @@
 <header>
   <canvas id="field" aria-hidden="true"></canvas>
   <h1>advreview</h1>
-  <span class="sub">adversarial review of PRs and local changes · local claude CLI · read-only unless you ask for proofs · nothing posts without your OK</span>
+  <span class="sub" title="adversarial review of PRs and local changes with the local claude CLI · read-only unless you ask for proofs · nothing posts without your OK">read-only unless you ask · nothing posts without your OK</span>
   <div class="right">
     <label>History <select id="history"><option value="">past sessions…</option></select></label>
   </div>
 </header>
 
-<nav class="groups" id="tabs"></nav>
+<nav class="groups" id="tabs" role="tablist" aria-label="review groups"></nav>
 
 <main>
 <section class="panel input">
@@ -255,7 +306,7 @@
   <div class="entry">
   <div>
     <textarea id="text" placeholder="Paste PR links, one per line, and add local changes below. Everything listed is reviewed together as one dependent set. A plain text line names the set.&#10;&#10;local:api scope=all base=origin/main reviews work in a repo before any PR exists."></textarea>
-    <div class="hint" id="parsed">Paste PR links or add a local change. Everything listed is reviewed together as one dependent set.</div>
+    <div class="hint" id="parsed">Nothing to review yet.</div>
     <ul class="previews" id="previews"></ul>
   </div>
   </div>
@@ -295,19 +346,37 @@
   <div class="panel">
     <h2>Report
       <div class="actions">
-        <button class="btn secondary small" id="copyfixes" hidden title="one prompt for Claude Code that fixes every reported finding">Copy fix prompt</button>
+        <button class="btn secondary small" id="copyfixes" hidden title="one prompt for Claude Code that fixes every reported finding">Copy all fix prompts</button>
         <button class="btn secondary small" id="openmd" disabled>Copy report.md</button>
         <button class="btn small" id="postsel" disabled>Post 0 selected…</button>
       </div>
     </h2>
-    <div class="body" id="report"><div class="empty">The report appears here when a group finishes.</div></div>
+    <div class="body" id="report"><div class="empty">Findings land here when a group finishes, worst first.<br>Press <kbd>?</kbd> for keyboard shortcuts.</div></div>
   </div>
-  <div class="panel">
-    <h2>Trace <span class="cost" id="cost"></span></h2>
-    <div class="body" id="trace"><div class="empty">No run yet.</div></div>
+  <div class="panel trace">
+    <h2>Trace <span class="cost" id="cost"></span>
+      <button class="btn secondary small" id="tooltoggle" aria-pressed="false" title="show or hide the model's tool calls">Hide tool calls</button></h2>
+    <div class="steps" id="steps" hidden></div>
+    <div class="body" id="trace"><div class="empty">Each step of a run streams here live: checkout, hunt, verify.</div></div>
+    <button class="latest" id="latest" hidden>Jump to latest</button>
   </div>
 
 </main>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="keys" aria-labelledby="keysTitle">
+  <div class="dh" id="keysTitle">Keyboard shortcuts</div>
+  <div class="db"><table>
+    <tr><td><kbd>j</kbd> <kbd>k</kbd></td><td>Next or previous finding</td></tr>
+    <tr><td><kbd>o</kbd> or <kbd>Enter</kbd></td><td>Open or close the finding</td></tr>
+    <tr><td><kbd>x</kbd></td><td>Select the finding for posting</td></tr>
+    <tr><td><kbd>c</kbd></td><td>Copy the finding's fix prompt</td></tr>
+    <tr><td><kbd>e</kbd></td><td>Open or close every finding</td></tr>
+    <tr><td><kbd>t</kbd></td><td>Show or hide tool calls in the trace</td></tr>
+    <tr><td><kbd>⌘</kbd> or <kbd>Ctrl</kbd> <kbd>Enter</kbd></td><td>Start the review from the input box</td></tr>
+    <tr><td><kbd>?</kbd></td><td>This list</td></tr>
+  </table></div>
+  <div class="df"><button class="btn secondary" id="keysClose">Close</button></div>
+</dialog>
 <dialog id="dlg">
   <div class="dh" id="dlgTitle"></div>
   <div class="db">
@@ -331,6 +400,18 @@ let active = 0;            // active group index
 let traces = {};           // group index -> [events]
 let sessions = {};         // group index -> loaded session data
 let es = null;
+
+// ---------- toast and clipboard
+let toastTimer;
+function toast(html, kind = "ok", ms = 2400) {
+  const t = $("#toast");
+  t.innerHTML = html; t.className = `show ${kind}`;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = kind, ms);
+}
+async function copy(text, what) {
+  try { await navigator.clipboard.writeText(text); toast(`${esc(what)} copied`); }
+  catch (e) { toast(`Could not copy ${esc(what)}: ${esc(e.message || e)}`, "error", 5000); }
+}
 
 // ---------- brand mosaic
 // Small blue squares in the primary scale behind the right side of the header.
@@ -380,7 +461,7 @@ const isLocal = line => /^local:/i.test(line.trim());
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 async function previewParse() {
   const text = $("#text").value;
-  if (!text.trim()) { $("#parsed").textContent = "Paste PR links or add a local change. Everything listed is reviewed together as one dependent set."; $("#previews").innerHTML = ""; $("#go").disabled = true; $("#go").textContent = "Review"; return; }
+  if (!text.trim()) { $("#parsed").textContent = "Nothing to review yet."; $("#previews").innerHTML = ""; $("#go").disabled = true; $("#go").textContent = "Review"; return; }
   const r = await fetch("/api/parse?text=" + encodeURIComponent(text));
   const groups = await r.json();
   const entries = groups.length ? groups[0].prs : [];
@@ -463,15 +544,23 @@ $("#codebase").addEventListener("input", () => { clearTimeout(cbTimer); cbTimer 
 })();
 
 // ---------- start a run
+let ticker = 0;
+$("#text").addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("#go").click(); } });
 $("#go").addEventListener("click", async () => {
+  if ($("#go").disabled) return;
   $("#error").textContent = "";
   $("#go").disabled = true;
-  const r = await fetch("/api/review", { method: "POST", headers: {"Content-Type": "application/json", "x-advreview": "1"},
-    body: JSON.stringify({ text: $("#text").value, codebase: $("#codebase").value.trim(), prove: $("#prove").checked }) });
-  const data = await r.json();
+  let r, data;
+  try {
+    r = await fetch("/api/review", { method: "POST", headers: {"Content-Type": "application/json", "x-advreview": "1"},
+      body: JSON.stringify({ text: $("#text").value, codebase: $("#codebase").value.trim(), prove: $("#prove").checked }) });
+    data = await r.json();
+  } catch (e) { data = { error: `The server did not answer: ${e.message || e}` }; r = { ok: false }; }
   if (!r.ok) { $("#error").textContent = data.error; $("#go").disabled = false; return; }
-  run = data; traces = {}; sessions = {}; active = 0;
-  run.groups.forEach(g => traces[g.index] = []);
+  run = data; run.prove = $("#prove").checked; run.live = true; traces = {}; sessions = {}; active = 0;
+  run.groups.forEach(g => { traces[g.index] = []; g.t0 = Date.now(); });
+  $("#go").textContent = "Reviewing…";
+  ticker = setInterval(() => { renderSteps(); setTitle(); }, 1000);
   renderTabs(); renderTrace(); renderReport();
   field.setLive(true);
   subscribe();
@@ -482,20 +571,30 @@ function subscribe() {
   es = new EventSource(`/api/events?id=${run.id}`);
   es.onmessage = e => {
     const ev = JSON.parse(e.data);
-    if (ev.kind === "run_done") { es.close(); $("#go").disabled = false; field.setLive(false); return; }
+    if (ev.kind === "run_done") {
+      es.close(); field.setLive(false); clearInterval(ticker); run.live = false;
+      run.groups.forEach(g => g.t1 = g.t1 || Date.now());
+      previewParse(); renderSteps(); setTitle(true);
+      const n = run.groups.reduce((a, g) => a + (g.findings || 0), 0), failed = run.groups.filter(g => g.status === "error").length;
+      toast(failed ? `Run finished · ${plural(failed, "group")} failed` : `Run finished · ${plural(n, "finding")}`, failed ? "error" : "ok", 5000);
+      return;
+    }
     const g = run.groups[ev.group];
     if (ev.kind === "status") {
       g.status = ev.status; if (ev.session) g.session = ev.session; if (ev.label) g.label = ev.label; if (ev.findings != null) g.findings = ev.findings;
       renderTabs();
-      if (ev.status === "done" || ev.status === "error") loadSession(ev.group);
+      if (ev.status === "done" || ev.status === "error") { g.t1 = Date.now(); loadSession(ev.group); }
+      if (ev.group === active) renderSteps();
+      setTitle();
       return;
     }
     traces[ev.group].push(ev);
-    if (ev.group === active) { appendEvent(ev); updateCost(); }
+    if (ev.group === active) { appendEvent(ev); updateCost(); if (ev.phase) renderSteps(); }
     if (ev.kind === "verdict") { g.progress = `verifying ${ev.done}/${ev.total}`; renderTabs(); }
     else if (ev.kind === "proof") { g.progress = `proving ${ev.done}/${ev.total}`; renderTabs(); }
     else if (ev.phase === "prove" && !/^proving/.test(g.progress || "")) { g.progress = "proving"; renderTabs(); }
     else if (ev.phase === "hunt" && !g.progress) { g.progress = "hunting"; renderTabs(); }
+    if (ev.kind === "verdict" || ev.kind === "proof" || ev.phase) setTitle();
   };
   es.onerror = () => { /* browser auto-reconnects with Last-Event-ID */ };
 }
@@ -521,7 +620,7 @@ function renderTabs() {
       ${esc(g.label || `Group ${g.index + 1}`)} <span class="st ${g.status}">${st}</span></div>`;
   }).join("");
   document.querySelectorAll(".tab").forEach(t => {
-    const pick = () => { active = +t.dataset.i; renderTabs(); renderTrace(); renderReport(); };
+    const pick = () => { active = +t.dataset.i; current = -1; renderTabs(); renderTrace(); renderReport(); };
     t.onclick = pick;
     t.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } };
   });
@@ -531,14 +630,62 @@ function renderTabs() {
 const PHASES = { checkout: "Checkout", hunt: "Hunt pass", verify: "Verify pass", prove: "Prove pass", done: "Done" };
 const ICON = { info: "·", ok: "✓", warn: "!", error: "✗", tool: "▸", text: "~", verdict: "✓", proof: "·", done: "✓" };
 function renderTrace() {
-  const box = $("#trace"); box.innerHTML = ""; lastPhase = null;
+  const box = $("#trace"); box.innerHTML = ""; lastPhase = null; $("#latest").hidden = true;
   const evs = traces[active] || [];
-  if (!evs.length) { box.innerHTML = '<div class="empty">Waiting for events…</div>'; return; }
-  evs.forEach(appendEvent); updateCost();
+  renderSteps();
+  if (!evs.length) { box.innerHTML = '<div class="empty">Checking out…</div>'; updateCost(); return; }
+  evs.forEach(ev => appendEvent(ev, true)); box.scrollTop = box.scrollHeight; updateCost();
 }
+// Follow new events only while the reader is at the bottom; otherwise offer a jump back.
+const nearBottom = box => box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+$("#trace").addEventListener("scroll", () => { if (nearBottom($("#trace"))) $("#latest").hidden = true; });
+$("#latest").addEventListener("click", () => { const b = $("#trace"); b.scrollTo({ top: b.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); $("#latest").hidden = true; });
+function setTools(hide) {
+  $("#trace").classList.toggle("hide-tools", hide);
+  $("#tooltoggle").setAttribute("aria-pressed", String(hide));
+  $("#tooltoggle").textContent = hide ? "Show tool calls" : "Hide tool calls";
+  try { localStorage.setItem("advreview.hideTools", hide ? "1" : ""); } catch (e) {}
+}
+$("#tooltoggle").addEventListener("click", () => setTools(!$("#trace").classList.contains("hide-tools")));
+try { setTools(!!localStorage.getItem("advreview.hideTools")); } catch (e) {}
+
+// Phase stepper and elapsed time for the active group.
+const secs = ts => { const [h, m, s] = String(ts || "").split(":").map(Number); return h * 3600 + m * 60 + s; };
+const clock = n => { n = Math.max(0, Math.round(n)); const h = Math.floor(n / 3600), m = Math.floor(n / 60) % 60, s = n % 60; return (h ? `${h}:${String(m).padStart(2, "0")}` : `${m}`) + `:${String(s).padStart(2, "0")}`; };
+function renderSteps() {
+  const box = $("#steps"), g = run && run.groups[active], evs = traces[active] || [];
+  if (!g) { box.hidden = true; return; }
+  const seen = new Set(evs.map(e => e.phase).filter(Boolean));
+  const order = ["checkout", "hunt", "verify", ...((run.prove || seen.has("prove")) ? ["prove"] : [])];
+  const last = [...evs].reverse().find(e => e.phase && e.phase !== "done")?.phase || "checkout";
+  const at = order.indexOf(last);
+  const finished = g.status === "done", failed = g.status === "error";
+  const steps = order.map((ph, i) => {
+    const cls = finished || i < at ? "done" : i === at ? (failed ? "failed" : "now") : "";
+    return `<span class="step ${cls}">${PHASES[ph].replace(" pass", "")}</span>`;
+  }).join('<span class="sep"></span>');
+  let t = "";
+  if (g.t0) t = clock(((g.t1 || Date.now()) - g.t0) / 1000);
+  else if (evs.length > 1) { let d = secs(evs[evs.length - 1].ts) - secs(evs[0].ts); if (d < 0) d += 86400; t = clock(d); }
+  box.innerHTML = steps + (t ? `<span class="elapsed" title="${finished || failed ? "total time" : "elapsed"}">${t}</span>` : "");
+  box.hidden = false;
+}
+
+// The tab title carries progress, so a long run can sit in a background tab.
+function setTitle(final) {
+  if (!run || !run.groups) { document.title = "advreview"; return; }
+  const live = run.groups.filter(g => g.status === "running");
+  if (live.length) { const g = live[0]; document.title = `${g.progress || "checking out"} · ${clock((Date.now() - (g.t0 || Date.now())) / 1000)} · advreview`; return; }
+  if (final) {
+    const n = run.groups.reduce((a, g) => a + (g.findings || 0), 0), failed = run.groups.some(g => g.status === "error");
+    document.title = `${failed ? "Failed" : `Done · ${plural(n, "finding")}`} · advreview`;
+  }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && run && !run.live) setTimeout(() => { if (!run.live) document.title = "advreview"; }, 4000); });
 let lastPhase = null;
-function appendEvent(ev) {
+function appendEvent(ev, bulk) {
   const box = $("#trace");
+  const follow = bulk || nearBottom(box);
   if (box.querySelector(".empty")) { box.innerHTML = ""; lastPhase = null; }
   if (ev.phase && ev.phase !== lastPhase) {
     box.insertAdjacentHTML("beforeend", `<div class="phase"><span>${PHASES[ev.phase] || ev.phase}</span></div>`);
@@ -550,7 +697,9 @@ function appendEvent(ev) {
   const tag = ev.tag && ev.tag !== "hunt" && ev.kind === "tool" ? `[${ev.tag}] ` : "";
   box.insertAdjacentHTML("beforeend",
     `<div class="ev ${ev.kind} ${ev.verdict || ""} ${ev.kind === "proof" ? ev.status : ""}"><span class="t">${ev.ts}</span><span class="i">${icon}</span><span class="m">${esc(tag + ev.msg)}</span></div>`);
-  box.scrollTop = box.scrollHeight;
+  if (bulk) return;
+  if (follow) box.scrollTop = box.scrollHeight;
+  else if (!(ev.kind === "tool" && box.classList.contains("hide-tools"))) $("#latest").hidden = false;
 }
 function updateCost() {
   const evs = traces[active] || [];
@@ -565,9 +714,10 @@ function renderReport() {
   const box = $("#report");
   $("#openmd").disabled = !s; $("#postsel").disabled = true; $("#postsel").textContent = "Post 0 selected…";
   $("#copyfixes").hidden = !(s && s.fixes_md);
+  current = -1;
   if (!s) {
     const g = run && run.groups[active];
-    box.innerHTML = `<div class="empty">${g && g.status === "error" ? "<span class='err'>" + esc(g.error) + "</span>" : "The report appears here when this group finishes."}</div>`;
+    box.innerHTML = `<div class="empty">${g && g.status === "error" ? "<span class='err'>" + esc(g.error) + "</span>" : "Findings land here when this group finishes, worst first."}</div>`;
     return;
   }
   const r = s.findings;
@@ -583,46 +733,104 @@ function renderReport() {
   const proved = live.filter(f => f.proof).length;
   const counts = {};
   spec.requirements.forEach(q => counts[q.status] = (counts[q.status] || 0) + 1);
+  const gaps = spec.found ? spec.requirements.filter(q => q.status !== "met").length : 0;
+  const bySev = ["critical", "high", "medium"].map(k => [k, live.filter(f => f.severity === k).length]).filter(([, n]) => n);
   const anyPr = r.prs.some(p => !isLocalEntry(p));
   const d = r.delta;
   box.innerHTML = `
-    <div class="hint">codebase root: ${esc(r.codebase || "")}</div>
     <div class="prs">${r.prs.map(p => isLocalEntry(p)
       ? `<span class="localchip" title="${esc(p.local.path)}">${esc(p.repo)} (local · ${esc(p.local.branch)} · ${esc(p.local.scope)} vs ${esc(p.local.base_ref)})</span> ${esc(p.title)}`
       : `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.repo)}#${p.number}</a> ${esc(p.title)}`).join(" · ")}</div>
     <div class="report-status ${live.length ? "review" : "pass"}">
       <strong>${live.length ? `${live.length} finding${live.length === 1 ? "" : "s"} need review` : "Pass · no findings survived verification"}</strong>
-      <span class="report-count">${confirmed} confirmed</span><span class="report-count">${uncertain} uncertain</span>
-      <span class="report-count">${unverified} unverified</span><span class="report-count">${dead.length} refuted</span>
-      ${proved ? `<span class="report-count proven">${proven} proven regression${proven === 1 ? "" : "s"}</span><span class="report-count">${reproduced} reproduced</span><span class="report-count">${proved - proven - reproduced} not reproduced or not run</span>` : ""}
+      ${bySev.map(([k, n]) => `<button class="jump sev ${k}" data-sev="${k}" title="jump to the first ${k} finding">${n} ${k.toUpperCase()}</button>`).join("")}
+      ${gaps ? `<button class="jump pill partial" data-to="spec" title="jump to the spec table">${plural(gaps, "requirement")} not met</button>` : ""}
+      ${proved ? `<span class="report-count proven">${proven} proven regression${proven === 1 ? "" : "s"}</span>` : ""}
     </div>
+    <div class="sevbar"><span class="vcounts">${confirmed} confirmed · ${uncertain} uncertain · ${unverified} unverified · ${dead.length} refuted${proved ? ` · ${reproduced} reproduced · ${proved - proven - reproduced} not reproduced or not run` : ""}</span></div>
     ${d ? `<div class="section delta"><h3>Since the last review <span class="hint">${esc(d.previous)}</span></h3>
       <span class="report-count">${d.new} new</span> <span class="report-count">${d.still_open} still open</span> <span class="report-count">${d.not_reported_again.length} not reported again</span>
       ${d.not_reported_again.length ? `<p class="hint">Not reported again: fixed, or missed by this run. A model run is not exhaustive, so check before you rely on it.</p>
       <ul>${d.not_reported_again.map(g => `<li>${esc(g.id)} ${esc(String(g.severity || "").toUpperCase())} ${esc(g.title)} <span class="loc">${esc(g.file)}:${g.line}</span></li>`).join("")}</ul>` : ""}</div>` : ""}
+    <div class="section"><h3>Findings <span class="hint">${live.length} reported · ${dead.length} refuted</span>
+      ${r.findings.length ? `<span class="tools-r">${live.length ? `<button class="linkbtn" id="toggleall">${live.length > 1 ? "Open all" : "Close all"}</button>` : ""}<button class="linkbtn" id="showkeys" title="keyboard shortcuts"><kbd>?</kbd> keys</button></span>` : ""}</h3>
+      ${live.length ? live.map((f, i) => findingCard(f, i === 0, i)).join("") : '<div class="hint">PASS: no finding survived verification.</div>'}
+      ${dead.map((f, i) => `<details class="finding refuted" data-id="${esc(f.id)}" style="--i:${live.length + i}"><summary><span class="sev refuted">REFUTED</span><b>${esc(f.id)} ${esc(f.title)}</b></summary><div class="det"><p>${esc(f.verification.reasoning)}</p></div></details>`).join("")}
+    </div>
     <div class="section"><h3>Summary</h3><div class="summary">${esc(r.summary)}</div></div>
     ${r.cross_pr_notes && r.cross_pr_notes.trim() ? `<div class="section"><h3>Cross-PR contract check</h3><div class="summary">${esc(r.cross_pr_notes)}</div></div>` : ""}
-    <div class="section"><h3>Spec compliance <span class="hint">${spec.found ? esc(spec.source) + " · " + Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") : "no spec found in PR bodies or diffs"}</span></h3>
+    <div class="section" id="spec"><h3>Spec compliance <span class="hint">${spec.found ? esc(spec.source) + " · " + Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") : "no spec found in PR bodies or diffs"}</span></h3>
       ${spec.found ? `<table class="spec">${spec.requirements.map(q => `<tr><td><span class="pill ${q.status}">${q.status.toUpperCase()}</span></td><td>${esc(q.id)}</td><td>${esc(q.text)}${q.status !== "met" && q.evidence ? `<br><span class="hint">${esc(q.evidence)}</span>` : ""}</td></tr>`).join("")}</table>` : ""}
-    </div>
-    <div class="section"><h3>Findings <span class="hint">${live.length} reported · ${dead.length} refuted</span></h3>
-      ${live.length ? live.map((f, i) => findingCard(f, i === 0, i)).join("") : '<div class="hint">PASS: no finding survived verification.</div>'}
-      ${dead.map((f, i) => `<details class="finding refuted" style="--i:${live.length + i}"><summary><span class="sev refuted">REFUTED</span><b>${esc(f.id)} ${esc(f.title)}</b></summary><div class="det"><p>${esc(f.verification.reasoning)}</p></div></details>`).join("")}
     </div>
     ${notes.length ? `<div class="section"><h3>Notes <span class="hint">${notes.length} below the reporting bar, not posted</span></h3>
       <ul class="notes">${notes.map(n => `<li><span class="pill note">${esc(n.kind.toUpperCase())}</span> <span class="loc">${esc(n.location)}</span><div>${esc(n.text)}</div></li>`).join("")}</ul></div>` : ""}
-    ${r.lanes && (r.lanes.ran || []).length > 1 ? `<div class="hint">hunt lanes ${esc(r.lanes.ok.join(", "))} · ${r.lanes.raw_findings} raw candidates merged into ${r.findings.length}</div>` : ""}
-    ${r.cost_usd != null ? `<div class="hint">model cost $${Number(r.cost_usd).toFixed(2)} over ${r.turns || 0} turns</div>` : ""}
-    ${anyPr ? `<div class="section hint">Posting: tick findings, click <b>Post selected</b>. Each one is shown again with an editable comment and its own confirm before it goes to GitHub as an inline review comment on the reviewed commit.</div>` : ""}
-    ${r.prs.some(isLocalEntry) ? `<div class="section hint">Local changes have no PR, so their findings never post. Use <b>Copy fix prompt</b> on a finding, or at the top for all of them, and paste it into Claude Code in that repo.</div>` : ""}`;
+    ${anyPr ? `<div class="section hint">Posting: tick findings (or press <kbd>x</kbd>), click <b>Post selected</b>. Each one is shown again with an editable comment and its own confirm before it goes to GitHub as an inline review comment on the reviewed commit.</div>` : ""}
+    ${r.prs.some(isLocalEntry) ? `<div class="section hint">Local changes have no PR, so their findings never post. Use <b>Copy fix prompt</b> on a finding, or <b>Copy all fix prompts</b> at the top, and paste it into Claude Code in that repo.</div>` : ""}
+    <div class="footer">
+      ${r.lanes && (r.lanes.ran || []).length > 1 ? `<div class="hint">hunt lanes ${esc(r.lanes.ok.join(", "))} · ${r.lanes.raw_findings} raw candidates merged into ${r.findings.length}</div>` : ""}
+      ${r.cost_usd != null ? `<div class="hint">model cost $${Number(r.cost_usd).toFixed(2)} over ${r.turns || 0} turns</div>` : ""}
+      <div class="hint">codebase root: ${esc(r.codebase || "")}</div>
+    </div>`;
   box.querySelectorAll("input.sel").forEach(cb => cb.onchange = updateSel);
-  box.querySelectorAll("button.fixone").forEach(b => b.onclick = async e => {
-    e.preventDefault();
-    const text = (s.fix_prompts || {})[b.dataset.id] || "";
-    await navigator.clipboard.writeText(text);
-    b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy fix prompt", 1500);
-  });
+  box.querySelectorAll("button.fixone").forEach(b => b.onclick = e => { e.preventDefault(); copyFix(b.dataset.id); });
+  box.querySelectorAll(".jump[data-sev]").forEach(b => b.onclick = () => focusCard(cards().findIndex(c => c.querySelector(`.sev.${b.dataset.sev}`)), true));
+  box.querySelectorAll(".jump[data-to]").forEach(b => b.onclick = () => $("#" + b.dataset.to).scrollIntoView({ block: "start", behavior: smooth() }));
+  const ta = $("#toggleall"); if (ta) ta.onclick = toggleAll;
+  const sk = $("#showkeys"); if (sk) sk.onclick = () => $("#keys").showModal();
+  box.querySelectorAll("details.finding").forEach((c, i) => c.querySelector("summary").addEventListener("focus", () => markCurrent(i)));
+  box.scrollTop = 0;
 }
+
+// ---------- keyboard: move through findings like a review queue
+let current = -1;
+const smooth = () => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+const cards = () => [...document.querySelectorAll("#report details.finding")];
+function markCurrent(i) {
+  current = i;
+  cards().forEach((c, j) => c.classList.toggle("current", j === i));
+}
+function focusCard(i, open) {
+  const list = cards(); if (!list.length || i < 0) return;
+  i = Math.max(0, Math.min(list.length - 1, i));
+  const c = list[i];
+  if (open) c.open = true;
+  markCurrent(i);
+  c.querySelector("summary").focus({ preventScroll: true });
+  // Bring the card's head into view near the top unless it already shows with room to read.
+  const body = $("#report"), top = c.getBoundingClientRect().top - body.getBoundingClientRect().top;
+  if (top < 0 || top > body.clientHeight - 160) body.scrollTo({ top: body.scrollTop + top - 12, behavior: smooth() });
+}
+function toggleAll() {
+  const list = cards().filter(c => !c.classList.contains("refuted"));
+  const open = !list.every(c => c.open);
+  list.forEach(c => c.open = open);
+  const ta = $("#toggleall"); if (ta) ta.textContent = open ? "Close all" : "Open all";
+}
+function copyFix(id) {
+  const s = sessions[active]; const text = s && (s.fix_prompts || {})[id];
+  if (!text) { toast(`No fix prompt for ${esc(id)}`, "error"); return; }
+  copy(text, `Fix prompt for ${id}`);
+}
+document.addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const tag = (e.target.tagName || "").toLowerCase();
+  if (["input", "textarea", "select"].includes(tag) || e.target.isContentEditable || document.querySelector("dialog[open]")) return;
+  const list = cards(), c = list[current];
+  const act = {
+    j: () => focusCard(current + 1),
+    k: () => focusCard(current < 0 ? 0 : current - 1),
+    o: () => c && (c.open = !c.open),
+    e: () => toggleAll(),
+    x: () => { const cb = c && c.querySelector("input.sel:not(:disabled)"); if (cb) { cb.checked = !cb.checked; updateSel(); } else if (c) toast(c.classList.contains("refuted") ? "A refuted finding cannot be posted" : "A finding on a local change has nothing to post: press c for its fix prompt"); },
+    c: () => c && !c.classList.contains("refuted") && copyFix(c.dataset.id),
+    t: () => $("#tooltoggle").click(),
+    "?": () => $("#keys").showModal(),
+  }[e.key];
+  if (!act) return;
+  e.preventDefault(); act();
+});
+$("#keysClose").addEventListener("click", () => $("#keys").close());
+$("#keys").addEventListener("click", e => { if (e.target === $("#keys")) $("#keys").close(); });
 function verdict(f) { return f.verification ? f.verification.verdict : "unverified"; }
 // Mirrors isLocalEntry in src/parse.js and findingRef in src/report.js.
 function isLocalEntry(p) { return !!(p && (p.local || p.kind === "local")); }
@@ -654,7 +862,7 @@ function proofBlock(p) {
 function findingCard(f, open, i) {
   const v = f.verification;
   const tag = v ? `<span class="verdict ${v.verdict}">${v.verdict} ${v.confidence}%</span>` : `<span class="verdict unverified">unverified ${f.confidence}%</span>`;
-  return `<details class="finding" style="--i:${Math.min(i, 12)}" ${open ? "open" : ""}>
+  return `<details class="finding" data-id="${esc(f.id)}" style="--i:${Math.min(i, 12)}" ${open ? "open" : ""}>
     <summary>${f.pr_number === 0 ? '<span class="flag local" title="on a local change: nothing to post, copy its fix prompt">LOCAL</span>' : `<input type="checkbox" class="sel" data-id="${esc(f.id)}" ${f.posted_url ? "disabled" : ""} aria-label="select ${esc(f.id)}">`}
       <span class="sev ${f.severity}">${f.severity.toUpperCase()}</span> ${tag}
       <b>${esc(f.id)} ${esc(f.title)}</b>
@@ -680,16 +888,8 @@ function updateSel() {
   $("#postsel").textContent = `Post ${n} selected…`;
 }
 
-$("#copyfixes").addEventListener("click", async () => {
-  const s = sessions[active]; if (!s || !s.fixes_md) return;
-  await navigator.clipboard.writeText(s.fixes_md);
-  $("#copyfixes").textContent = "Copied"; setTimeout(() => $("#copyfixes").textContent = "Copy fix prompt", 1500);
-});
-$("#openmd").addEventListener("click", async () => {
-  const s = sessions[active]; if (!s) return;
-  await navigator.clipboard.writeText(s.report_md);
-  $("#openmd").textContent = "Copied"; setTimeout(() => $("#openmd").textContent = "Copy report.md", 1500);
-});
+$("#copyfixes").addEventListener("click", () => { const s = sessions[active]; if (s && s.fixes_md) copy(s.fixes_md, "Fix prompt for every finding"); });
+$("#openmd").addEventListener("click", () => { const s = sessions[active]; if (s) copy(s.report_md, "report.md"); });
 
 // ---------- posting, one confirm per finding
 // The server renders each comment with findingComment (src/report.js), proof included. The local copy below
@@ -707,6 +907,7 @@ $("#postsel").addEventListener("click", async () => {
   const ids = [...document.querySelectorAll("input.sel:checked")].map(cb => cb.dataset.id);
   const queue = ids.map(id => s.findings.findings.find(f => f.id === id));
   const dlg = $("#dlg");
+  let posted = 0, failed = [];
   for (let i = 0; i < queue.length; i++) {
     const f = queue[i];
     $("#dlgTitle").textContent = `${f.id} ${f.severity.toUpperCase()} · ${f.title}`;
@@ -720,13 +921,17 @@ $("#postsel").addEventListener("click", async () => {
     dlg.close();
     if (choice === "stop") break;
     if (choice === "skip") continue;
-    const r = await fetch("/api/post", { method: "POST", headers: {"Content-Type": "application/json", "x-advreview": "1"},
-      body: JSON.stringify({ session: run.groups[active].session, id: f.id, body: $("#dlgBody").value, confirmed: true }) });
-    const res = await r.json();
-    if (!r.ok) { alert(`Post failed for ${f.id}: ${res.error}`); continue; }
-    f.posted_url = res.url;
+    let r, res;
+    try {
+      r = await fetch("/api/post", { method: "POST", headers: {"Content-Type": "application/json", "x-advreview": "1"},
+        body: JSON.stringify({ session: run.groups[active].session, id: f.id, body: $("#dlgBody").value, confirmed: true }) });
+      res = await r.json();
+    } catch (e) { r = { ok: false }; res = { error: e.message || String(e) }; }
+    if (!r.ok) { failed.push(f.id); toast(`Post failed for ${esc(f.id)}: ${esc(res.error)}`, "error", 6000); continue; }
+    f.posted_url = res.url; posted++;
   }
   renderReport();
+  if (posted || failed.length) toast(`${plural(posted, "comment")} posted${failed.length ? ` · failed: ${esc(failed.join(", "))}` : ""}`, failed.length ? "error" : "ok", failed.length ? 8000 : 3000);
 });
 
 // ---------- history
@@ -738,7 +943,7 @@ async function refreshHistory() {
 $("#history").addEventListener("change", async e => {
   const name = e.target.value; if (!name) return;
   if (es) es.close();
-  field.setLive(false);
+  field.setLive(false); clearInterval(ticker); document.title = "advreview";
   const r = await fetch("/api/session?name=" + encodeURIComponent(name));
   const data = await r.json();
   run = { id: null, groups: [{ index: 0, label: data.findings.label || name, status: "done", session: name,

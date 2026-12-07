@@ -679,23 +679,45 @@ error there disables Review. A run's tab takes the session's label when the
 run finishes, so a local review shows `<repo> <branch>`.
 
 The input pane has a "Prove findings" checkbox, off on every page load, that
-sends `prove: true`. The report pane renders, in order: codebase root, PR
-links, the status line (with proven, reproduced and not-reproduced counts when
-proofs ran), summary, cross-PR check, spec table, findings (live, then
+sends `prove: true`. The report pane renders findings first, in order: PR
+links, the status line (a count per severity that jumps to the first finding
+of that severity, the number of spec requirements not met, which jumps to the
+spec table, and the proven count when proofs ran), the verification counts
+(with reproduced and not-reproduced counts when proofs ran), the "Since the
+last review" box, findings (live, then
 refuted, with an `N LANES` flag on findings several lanes found, a `PROVEN
 REGRESSION`, `REPRODUCED` or `NOT REPRODUCED` flag, and a proof block with the
-command, exit codes, output tail and the test), notes, the lanes that ran with the raw and merged
-candidate counts, and the total model cost and turns. When the session was compared with an
-earlier one, a "Since the last review" box above the summary shows the new,
+command, exit codes, output tail and the test), summary, cross-PR check, spec
+table, notes, and a footer with the lanes that ran and the raw and merged
+candidate counts, the total model cost and turns, and the codebase root. When the session was compared with an
+earlier one, the "Since the last review" box shows the new,
 still-open and not-reported-again counts and lists the findings not reported
 again, and each finding carries a `NEW` or `STILL OPEN · was F<n>` flag. A
 finding on a local change shows a `LOCAL` flag in place of its post checkbox.
-Every finding has a "Copy fix prompt" button, and the header a "Copy fix
-prompt" button for all of them. Tool events from a
+Every finding has a "Copy fix prompt" button, and the header a "Copy all
+fix prompts" button for all of them. Tool events from a
 lane show its tag, for example `[hunt state]`, so interleaved lanes stay
 readable in the trace pane. The post dialog fills its comment from the
 session's `comments`, so the UI and `advreview post` send the same text,
 reproduction included.
+
+The trace pane has a step bar under its header: Checkout, Hunt, Verify, and
+Prove when the run asked for proofs or the trace has prove events. Each step is
+done, current or pending, from the `phase` of the group's events and its
+status; the bar ends with the elapsed time, counted in the browser for a live
+run and from the first and last event `ts` for a session opened from History.
+While a group runs, the page title carries its progress and elapsed time, and
+when the run ends it reads `Done · N findings` until the tab is seen again. The
+trace follows new events only while it is scrolled to the bottom; otherwise a
+"Jump to latest" button appears. "Hide tool calls" hides `tool` events and is
+remembered in the browser.
+
+The page is keyboard-driven outside text fields: `j` and `k` move between
+findings, `o` opens one, `x` ticks its post checkbox, `c` copies its fix
+prompt, `e` opens or closes every live finding, `t` toggles tool calls, `?`
+opens the shortcut list, and Cmd or Ctrl+Enter in the text area starts the
+review. Copy and post results show in a toast (`role="status"`), including a
+failed clipboard write and each failed post; nothing uses `alert()`.
 
 Trace event kinds: `info`, `ok`, `warn`, `error`, `tool`, `text`, `verdict`,
 `proof` (with `id`, `status`, `regression`, `done`, `total`), `done`, plus
